@@ -282,7 +282,11 @@ export async function startRenderServer(opts: {
       return;
     }
     const mime = MIME_TYPES[extname(target).toLowerCase()] ?? 'application/octet-stream';
-    res.writeHead(200, { 'Content-Type': mime, 'Cache-Control': 'no-store' });
+    res.writeHead(200, {
+      'Content-Type': mime,
+      'Cache-Control': 'no-store',
+      'Access-Control-Allow-Origin': '*',
+    });
     res.end(readFileSync(target));
   };
 
@@ -351,8 +355,10 @@ export async function verifyVideoPlayableInBrowser(
 ): Promise<BrowserPlayabilityMetrics> {
   const page = await browser.newPage({ viewport: { width: 420, height: 760 } });
   try {
+    const parsed = new URL(videoUrl);
+    await page.goto(`${parsed.origin}/harness.html`, { waitUntil: 'load' });
     await page.setContent(`<!doctype html><html><body style="margin:0;background:#000">
-      <video id="v" muted playsinline preload="auto" width="${expectedWidth}" height="${expectedHeight}"></video>
+      <video id="v" muted playsinline crossorigin="anonymous" preload="auto" width="${expectedWidth}" height="${expectedHeight}"></video>
       <canvas id="c" width="90" height="160"></canvas>
     </body></html>`);
 

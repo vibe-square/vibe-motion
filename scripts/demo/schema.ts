@@ -47,6 +47,7 @@ export interface FrameQualityMetrics {
   uniformFrameRatio: number;
   avgMotionDiff: number;
   maxMotionDiff: number;
+  timelineSpanDiff: number;
   longestFrozenRun: number;
   posterFrameIndex: number;
   posterTimestamp: number;

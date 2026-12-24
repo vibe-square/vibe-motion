@@ -9,7 +9,11 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "check": "tsc --noEmit",
-    "test": "node --test tests/*.test.ts"
+    "test": "node --test tests/*.test.ts",
+    "demo:render": "node scripts/demo/cli.ts render",
+    "demo:report": "node scripts/demo/cli.ts report",
+    "demo:ingest:dry": "node scripts/demo/cli.ts ingest --dry-run",
+    "demo:ingest": "node scripts/demo/cli.ts ingest --apply"
   },
   "dependencies": {
     "three": "^0.188.0"
