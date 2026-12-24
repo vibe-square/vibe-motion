@@ -9,12 +9,53 @@ export interface CaseContributor {
   role?: string;
 }
 
-/** 复现演示：挂在同一内容 ID 下，可与提示词来自不同贡献者。 */
+/** 复现演示：挂在同一内容 ID 下，可与提示词来自不同贡献者（用于真实素材试剪成片）。 */
 export interface CaseDemo {
   label: string;
   url?: string;
   contributor?: CaseContributor;
   note?: string;
+}
+
+/** Demo 节拍切点，用于详情页播放器定位回看。 */
+export interface DemoBeat {
+  at: number;
+  action: string;
+}
+
+/** 渲染、变体与提示词复现三类状态严格分开记录。 */
+export interface DemoVerification {
+  renderPassed: boolean;
+  variantPassed: boolean;
+  promptReproduced: boolean;
+  verifiedAt?: string;
+}
+
+/** 站内可播放的原创视觉演示元数据（由批处理入库生成，构建时按 caseId 自动关联）。 */
+export interface PlayableDemo {
+  id: string;
+  caseId: string;
+  videoUrl: string;
+  posterUrl: string;
+  width: number;
+  height: number;
+  fps: number;
+  duration: number;
+  sizeBytes: number;
+  source: string;
+  promptOrigin: string;
+  prompt: string;
+  defaults: Record<string, string>;
+  variant: Record<string, string>;
+  beats: DemoBeat[];
+  verification: DemoVerification;
+}
+
+/** public/demos/manifest.json 的结构。 */
+export interface DemoManifest {
+  version: 1;
+  generatedAt: string;
+  items: PlayableDemo[];
 }
 
 export interface PromptVariable {
@@ -79,6 +120,8 @@ export interface CaseRecord {
   contributors: CaseContributor[];
   /** 可选的复现演示；当前 Markdown 未填写时为空数组，界面不占位。 */
   demos: CaseDemo[];
+  /** 可选的站内可播放原创视觉演示；由构建时读取 public/demos/manifest.json 自动挂载。 */
+  demo?: PlayableDemo;
 }
 
 /** 数据读取边界：界面只依赖这个接口，后续换静态 JSON 或接口时不必改页面。 */

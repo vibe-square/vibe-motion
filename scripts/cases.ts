@@ -4,6 +4,8 @@ import type {
   CaseRecord,
   CaseSource,
   CaseStatus,
+  DemoManifest,
+  PlayableDemo,
   PromptVariable,
   TimelineRow,
 } from '../src/data/types.ts';
@@ -241,4 +243,27 @@ export function parseLibrary(readme: string, files: CaseFile[]): CaseRecord[] {
     records.push(parseCaseFile(`${id}.md`, contents.get(id) as string, order++));
   }
   return records;
+}
+
+/**
+ * 将构建时读取到的原创 Demo 清单按 caseId（优先）或 id 合并到案例记录中。
+ * 仅挂载渲染与变体验证均通过的条目，不覆盖案例原有来源、状态、变量与文案。
+ */
+export function attachDemoManifest(
+  records: readonly CaseRecord[],
+  manifest: DemoManifest | null | undefined,
+): CaseRecord[] {
+  if (!manifest || !Array.isArray(manifest.items) || manifest.items.length === 0) {
+    return records.map((record) => ({ ...record }));
+  }
+  const byCaseId = new Map<string, PlayableDemo>();
+  for (const item of manifest.items) {
+    if (!item || typeof item.caseId !== 'string' || !item.caseId.trim()) continue;
+    if (!item.verification?.renderPassed || !item.verification?.variantPassed) continue;
+    byCaseId.set(item.caseId.trim(), item);
+  }
+  return records.map((record) => {
+    const demo = byCaseId.get(record.id);
+    return demo ? { ...record, demo } : { ...record };
+  });
 }

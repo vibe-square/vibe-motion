@@ -62,6 +62,8 @@ function allText(c: CaseRecord): string {
     c.source.note,
     ...c.contributors.map((x) => x.name),
     ...c.demos.map((d) => d.label),
+    c.demo?.source ?? '',
+    c.demo?.prompt ?? '',
   ].join(' ');
 }
 
