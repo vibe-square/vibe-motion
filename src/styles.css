@@ -220,13 +220,18 @@ a {
 }
 
 .grid-demo-frame {
-  position: relative;
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
   z-index: 1;
   height: 100%;
+  width: auto;
   aspect-ratio: 9 / 16;
   overflow: hidden;
-  border-left: 1px solid rgba(255, 255, 255, 0.12);
-  border-right: 1px solid rgba(255, 255, 255, 0.12);
+  border-left: 1px solid rgba(255, 255, 255, 0.14);
+  border-right: 1px solid rgba(255, 255, 255, 0.14);
   background: #0f0e14;
 }
 
