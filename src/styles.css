@@ -449,6 +449,19 @@ a {
   font-weight: 600;
 }
 
+/* 手机端才出现的紧凑筛选入口与面板头；桌面筛选栏保持原样 */
+.mobile-filter-btn {
+  display: none;
+}
+
+.sheet-head {
+  display: none;
+}
+
+.filter-backdrop {
+  display: none;
+}
+
 /* ------------------------------ 选中案例标题 ------------------------------ */
 
 .stage-title {
@@ -929,6 +942,7 @@ span.title-source {
   z-index: 30;
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  grid-auto-rows: max-content;
   gap: 16px;
   align-content: start;
   overflow-y: auto;
@@ -957,7 +971,7 @@ span.title-source {
 
 .grid-poster {
   display: block;
-  aspect-ratio: 6 / 5;
+  aspect-ratio: 8 / 5;
   overflow: hidden;
   background: #12111a;
 }
@@ -967,7 +981,7 @@ span.title-source {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  object-position: 50% 42%;
+  object-position: 50% 50%;
 }
 
 .grid-poster-plain {
@@ -1708,6 +1722,20 @@ code {
   }
 }
 
+@media (max-height: 780px) and (min-width: 761px) {
+  .stage-title {
+    bottom: 52px;
+  }
+
+  .title-main {
+    margin-bottom: 6px;
+  }
+
+  .title-sub {
+    margin-bottom: 12px;
+  }
+}
+
 @media (max-height: 640px) and (min-width: 761px) {
   .stage-title {
     bottom: 48px;
@@ -1739,14 +1767,16 @@ code {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 8px 10px;
-    padding: 10px 16px 8px;
+    gap: 6px;
+    padding: 10px 14px 8px;
     min-height: 0;
     background: linear-gradient(180deg, rgba(15, 14, 20, 0.97) 0%, rgba(15, 14, 20, 0.78) 74%, rgba(15, 14, 20, 0) 100%);
   }
 
   .brand {
     flex: 1 1 auto;
+    min-width: 0;
+    gap: 8px;
   }
 
   .brand-mark svg {
@@ -1756,6 +1786,7 @@ code {
 
   .brand-text strong {
     font-size: 14px;
+    letter-spacing: 0.03em;
   }
 
   .search-wrap {
@@ -1765,48 +1796,189 @@ code {
     height: 38px;
   }
 
-  .filterbar {
-    top: 92px;
-    left: 0;
-    right: 0;
-    flex-wrap: nowrap;
-    gap: 10px;
-    padding: 2px 16px 8px;
-    overflow-x: auto;
-    background: linear-gradient(180deg, rgba(15, 14, 20, 0.92), rgba(15, 14, 20, 0.62) 78%, rgba(15, 14, 20, 0));
-    scrollbar-width: none;
-    -webkit-overflow-scrolling: touch;
+  .mobile-filter-btn {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 4px;
+    height: 30px;
+    padding: 0 9px;
+    border: 1px solid var(--line-strong);
+    border-radius: 999px;
+    background: rgba(18, 17, 26, 0.82);
+    backdrop-filter: blur(10px);
+    color: var(--ink);
+    font-size: 12px;
+    white-space: nowrap;
   }
 
-  .filterbar::-webkit-scrollbar {
-    display: none;
+  .mobile-filter-btn svg {
+    width: 14px;
+    height: 14px;
+    display: block;
+  }
+
+  .mobile-filter-btn[aria-expanded="true"] {
+    background: rgba(231, 228, 238, 0.94);
+    color: #14131a;
+    border-color: transparent;
+  }
+
+  .filter-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 999px;
+    background: var(--amber);
+    color: #14131a;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 1;
+  }
+
+  .mobile-filter-btn[aria-expanded="true"] .filter-badge {
+    background: #14131a;
+    color: var(--amber);
+  }
+
+  .view-toggle {
+    flex: 0 0 auto;
+    height: 30px;
+    padding: 0 10px;
+    border-color: var(--line-strong);
+    background: rgba(18, 17, 26, 0.82);
+    backdrop-filter: blur(10px);
+  }
+
+  /* 筛选收进底部面板：筛选、画廊与底部操作不再互相遮挡 */
+  .filterbar {
+    position: fixed;
+    top: auto;
+    left: 10px;
+    right: 10px;
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    z-index: 95;
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
+    gap: 14px;
+    max-height: min(78vh, 540px);
+    padding: 16px 16px calc(18px + env(safe-area-inset-bottom, 0px));
+    overflow-y: auto;
+    border: 1px solid var(--line-strong);
+    border-radius: 22px;
+    background: rgba(19, 18, 27, 0.98);
+    box-shadow: 0 24px 80px rgba(0, 0, 0, 0.65);
+    visibility: hidden;
+    opacity: 0;
+    transform: translateY(14px) scale(0.98);
+    pointer-events: none;
+    transition: opacity 0.22s ease, transform 0.28s cubic-bezier(0.16, 1, 0.3, 1), visibility 0.22s;
+  }
+
+  .filterbar.is-open {
+    visibility: visible;
+    opacity: 1;
+    transform: none;
+    pointer-events: auto;
   }
 
   .filterbar > * {
     flex: 0 0 auto;
+    pointer-events: none;
+  }
+
+  .filterbar.is-open > * {
+    pointer-events: auto;
+  }
+
+  .filter-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 90;
+    background: rgba(6, 5, 10, 0.62);
+    backdrop-filter: blur(6px);
+  }
+
+  .sheet-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding-bottom: 2px;
+  }
+
+  .sheet-title {
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    color: var(--ink-strong);
+  }
+
+  .sheet-done {
+    height: 34px;
+    padding: 0 14px;
+    font-size: 13px;
+  }
+
+  .filter-group {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
   }
 
   .filter-label {
-    font-size: 10px;
+    display: block;
+    font-size: 11px;
+  }
+
+  .segmented {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    padding: 3px;
+    background: rgba(255, 255, 255, 0.04);
+    backdrop-filter: none;
+  }
+
+  .seg {
+    height: 36px;
+    padding: 0 4px;
+    font-size: 13px;
+  }
+
+  .chips {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .chip {
+    height: 36px;
+    padding: 0 6px;
+    font-size: 13px;
+    text-align: center;
+    white-space: nowrap;
+    background: rgba(255, 255, 255, 0.04);
+    backdrop-filter: none;
   }
 
   .filter-actions {
     margin-left: 0;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 10px;
+    padding-top: 12px;
+    border-top: 1px solid var(--line);
   }
 
   .result-count {
-    display: none;
-  }
-
-  .view-toggle {
-    position: fixed;
-    top: 8px;
-    right: 16px;
-    z-index: 25;
-    height: 30px;
-    border-color: var(--line-strong);
-    background: rgba(18, 17, 26, 0.82);
-    backdrop-filter: blur(10px);
+    display: inline;
+    font-size: 11.5px;
   }
 
   .stage-title {
@@ -1880,7 +2052,7 @@ code {
   }
 
   .grid-view {
-    top: 140px;
+    top: 98px;
     left: 12px;
     right: 12px;
     bottom: 42px;
@@ -1889,19 +2061,22 @@ code {
   }
 
   .grid-card {
-    display: grid;
-    grid-template-columns: 108px minmax(0, 1fr);
+    display: flex;
+    flex-direction: row;
+    align-items: center;
   }
 
   .grid-poster {
-    aspect-ratio: auto;
-    height: 100%;
-    min-height: 138px;
+    flex: 0 0 128px;
+    width: 128px;
+    margin: 10px 0 10px 10px;
+    border-radius: 12px;
   }
 
   .grid-body {
+    flex: 1 1 auto;
     gap: 6px;
-    padding: 12px 12px 12px 4px;
+    padding: 12px 12px 12px 10px;
   }
 
   .grid-title {

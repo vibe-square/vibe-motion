@@ -302,6 +302,8 @@ export function createWebGLStage(options: StageOptions): BandController {
   let cards: CardState[] = [];
   let copies = 1;
   let wrap = false;
+  // 整条带子的总宽度（3 份副本 × N × pitch）：副本只在整条带子范围内环绕，保证同一案例同一时刻只露出一个副本
+  let span = 0;
   let viewW = 1;
   let viewH = 1;
   let mobile = false;
@@ -393,6 +395,7 @@ export function createWebGLStage(options: StageOptions): BandController {
     }
     introStart = performance.now();
     resize();
+    span = meshTotal * pitch;
     pos = 0;
     target = 0;
     if (n > 0) {
@@ -411,6 +414,7 @@ export function createWebGLStage(options: StageOptions): BandController {
     cardW = mobile ? 0.56 : 0.172;
     gap = mobile ? 0.05 : 0.005;
     pitch = cardW + gap;
+    span = cards.length * pitch;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     renderer.setPixelRatio(dpr);
     renderer.setSize(viewW, viewH, false);
@@ -597,7 +601,7 @@ export function createWebGLStage(options: StageOptions): BandController {
     let bestDist = Infinity;
     let bestCard: CardState | null = null;
     const anyCard = cards.length > 0;
-    const period = records.length * pitch;
+    const wrapSpan = span || records.length * pitch;
 
     if (hoverPointer && !drag) {
       hoverCard = pick(hoverPointer.x, hoverPointer.y);
@@ -609,7 +613,7 @@ export function createWebGLStage(options: StageOptions): BandController {
     for (const card of cards) {
       const u = card.material.uniforms;
       const rawX = card.i * pitch - pos;
-      const x = wrap ? wrapDelta(rawX, period) : rawX;
+      const x = wrap ? wrapDelta(rawX, wrapSpan) : rawX;
       const vis = Math.abs(x) < 0.62;
       if (vis && !card.vis && !reduced) {
         card.rev = 0;

@@ -774,10 +774,580 @@ const PAINTERS: Record<string, (p: PaintContext) => void> = {
   'question-contrast': paintQuestionContrast,
 };
 
+/* --------------------------------- 列表视图：8:5 横向完整构图 --------------------------------- */
+
+export const WIDE_W = 960;
+export const WIDE_H = 600;
+
+function wideChrome(p: PaintContext, ink: string, tagInk: string) {
+  const { ctx, w, record, total } = p;
+  txt(ctx, `${String(record.order).padStart(2, '0')} / ${String(total).padStart(2, '0')}`, 36, 50, {
+    size: 18,
+    color: ink,
+    mono: true,
+  });
+  txt(ctx, 'VIBE MOTION', 36, 70, { size: 11, color: ink, mono: true });
+  const label = record.status;
+  ctx.font = `500 16px ${SANS}`;
+  const tw = ctx.measureText(label).width;
+  const pillW = tw + 28;
+  fillRound(ctx, w - 36 - pillW, 28, pillW, 32, 16, 'rgba(0,0,0,0)', tagInk, 2);
+  txt(ctx, label, w - 36 - pillW / 2, 49, { size: 16, color: tagInk, align: 'center', weight: 500 });
+}
+
+function wideFooter(p: PaintContext, title: string, mono: string, color: string, subColor: string) {
+  const { ctx, w, h } = p;
+  ctx.fillStyle = color;
+  ctx.globalAlpha = 0.26;
+  ctx.fillRect(36, h - 84, w - 72, 1.5);
+  ctx.globalAlpha = 1;
+  txt(ctx, title, 36, h - 45, { size: 26, color, weight: 800, maxWidth: w - 240 });
+  txt(ctx, mono, 36, h - 21, { size: 12.5, color: subColor, mono: true });
+  txt(ctx, 'VIBE-MOTION · 剪辑灵感库', w - 36, h - 21, { size: 12, color: subColor, mono: true, align: 'right' });
+}
+
+function paintSplitSeamWide(p: PaintContext) {
+  const { ctx, w, h } = p;
+  const g1 = ctx.createLinearGradient(0, 0, 480, h);
+  g1.addColorStop(0, '#183a7a');
+  g1.addColorStop(1, '#0d2350');
+  ctx.fillStyle = g1;
+  ctx.fillRect(0, 0, 480, h);
+  const g2 = ctx.createLinearGradient(480, 0, w, h);
+  g2.addColorStop(0, '#ff6a3d');
+  g2.addColorStop(1, '#d43c22');
+  ctx.fillStyle = g2;
+  ctx.fillRect(480, 0, 480, h);
+
+  ctx.strokeStyle = 'rgba(255,255,255,.13)';
+  ctx.lineWidth = 1.5;
+  for (let y = 104; y < 500; y += 52) {
+    ctx.beginPath();
+    ctx.moveTo(36, y);
+    ctx.lineTo(458, y);
+    ctx.moveTo(502, y);
+    ctx.lineTo(924, y);
+    ctx.stroke();
+  }
+
+  const path = new Path2D();
+  path.moveTo(64, 474);
+  path.quadraticCurveTo(150, 170, 480, 266);
+  path.quadraticCurveTo(760, 348, 896, 478);
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = 'rgba(255,255,255,.2)';
+  ctx.lineWidth = 30;
+  ctx.stroke(path);
+  const strokeGrad = ctx.createLinearGradient(60, 0, 900, 0);
+  strokeGrad.addColorStop(0, '#fff8e8');
+  strokeGrad.addColorStop(0.5, '#ffe14a');
+  strokeGrad.addColorStop(1, '#fff8e8');
+  ctx.strokeStyle = strokeGrad;
+  ctx.lineWidth = 15;
+  ctx.stroke(path);
+
+  ctx.fillStyle = '#fdfbf4';
+  ctx.fillRect(477.5, 84, 5, 404);
+  ctx.fillStyle = 'rgba(15,14,20,.35)';
+  for (let y = 110; y < 480; y += 40) ctx.fillRect(468, y, 24, 2);
+
+  ctx.beginPath();
+  ctx.arc(480, 266, 30, 0, Math.PI * 2);
+  ctx.fillStyle = '#fff8e8';
+  ctx.fill();
+  ctx.lineWidth = 6;
+  ctx.strokeStyle = '#101828';
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(480, 266, 10, 0, Math.PI * 2);
+  ctx.fillStyle = '#101828';
+  ctx.fill();
+
+  clipRect(ctx, 0, 300, 480, 190, () => txt(ctx, '对位', 494, 446, { size: 140, color: '#fff8e8', weight: 900, align: 'center' }));
+  clipRect(ctx, 480, 300, 480, 190, () => txt(ctx, '对位', 466, 446, { size: 140, color: '#101828', weight: 900, align: 'center' }));
+
+  txt(ctx, '左屏', 40, 314, { size: 17, color: 'rgba(255,248,232,.8)', mono: true });
+  txt(ctx, '右屏', 920, 314, { size: 17, color: 'rgba(16,24,40,.8)', mono: true, align: 'right' });
+  wideChrome(p, '#fff8e8', 'rgba(255,248,232,.9)');
+  wideFooter(p, '中缝动作对位分屏', 'SPLIT SEAM · ALIGN ON THE SEAM', '#fff8e8', 'rgba(255,248,232,.7)');
+  grain(ctx, w, h, 11);
+}
+
+function paintKineticTypeWide(p: PaintContext) {
+  const { ctx, w, h } = p;
+  ctx.fillStyle = '#090c11';
+  ctx.fillRect(0, 0, w, h);
+  const glow = ctx.createRadialGradient(250, 280, 30, 250, 280, 430);
+  glow.addColorStop(0, 'rgba(212,255,79,.17)');
+  glow.addColorStop(1, 'rgba(212,255,79,0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, w, h);
+  txt(ctx, '字', 748, 448, { size: 320, color: 'rgba(212,255,79,.10)', weight: 900, align: 'center' });
+  const lime = '#d4ff4f';
+  const amber = '#ffb84a';
+
+  fillRound(ctx, 48, 108, 470, 88, 20, lime);
+  txt(ctx, '换风格', 84, 170, { size: 52, color: '#0b0e12', weight: 900 });
+  for (let i = 0; i < 3; i++) {
+    ctx.beginPath();
+    ctx.arc(432 + i * 26, 152, 10, 0, Math.PI * 2);
+    ctx.fillStyle = ['#0b0e12', amber, '#fff'][i];
+    ctx.fill();
+  }
+
+  fillRound(ctx, 48, 214, 470, 88, 20, 'rgba(9,12,17,.7)', lime, 3.5);
+  txt(ctx, '点一下', 84, 276, { size: 52, color: lime, weight: 900 });
+  for (let i = 0; i < 4; i++) {
+    const lit = i < 2;
+    fillRound(ctx, 344 + i * 32, 244, 26, 32, 6, lit ? lime : 'rgba(212,255,79,.12)', lit ? lime : 'rgba(212,255,79,.5)', 2);
+  }
+
+  fillRound(ctx, 48, 320, 470, 88, 20, 'rgba(9,12,17,.7)', 'rgba(240,240,240,.45)', 2);
+  txt(ctx, '全删掉', 84, 382, { size: 52, color: '#f2f2f2', weight: 900 });
+  ctx.strokeStyle = amber;
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(80, 362);
+  ctx.lineTo(250, 362);
+  ctx.stroke();
+
+  ctx.setLineDash([7, 8]);
+  ctx.strokeStyle = 'rgba(255,184,74,.75)';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(580, 352);
+  ctx.quadraticCurveTo(650, 386, 690, 424);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.beginPath();
+  ctx.arc(566, 344, 22, 0, Math.PI * 2);
+  ctx.fillStyle = '#f3ede0';
+  ctx.fill();
+  ctx.strokeStyle = '#9a8f78';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.moveTo(557, 338);
+  ctx.lineTo(575, 346);
+  ctx.moveTo(568, 331);
+  ctx.lineTo(559, 352);
+  ctx.stroke();
+
+  ctx.strokeStyle = amber;
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(656, 432);
+  ctx.lineTo(672, 500);
+  ctx.lineTo(736, 500);
+  ctx.lineTo(752, 432);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(646, 432);
+  ctx.lineTo(762, 432);
+  ctx.stroke();
+  for (let i = 0; i < 3; i++) {
+    ctx.beginPath();
+    ctx.moveTo(682 + i * 22, 450);
+    ctx.lineTo(678 + i * 22, 486);
+    ctx.strokeStyle = 'rgba(255,184,74,.5)';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+  }
+
+  wideChrome(p, 'rgba(240,240,240,.82)', 'rgba(212,255,79,.9)');
+  wideFooter(p, '字与手和界面互动', 'TYPE × HAND × INTERFACE', '#f2f2f2', 'rgba(242,242,242,.6)');
+  grain(ctx, w, h, 22);
+}
+
+function paintDoubleActionWide(p: PaintContext) {
+  const { ctx, w, h } = p;
+  ctx.fillStyle = '#13131a';
+  ctx.fillRect(0, 0, w, h);
+  ctx.fillStyle = 'rgba(255,122,26,.16)';
+  ctx.beginPath();
+  ctx.moveTo(0, 470);
+  ctx.lineTo(w, 220);
+  ctx.lineTo(w, 320);
+  ctx.lineTo(0, 570);
+  ctx.closePath();
+  ctx.fill();
+  const orange = '#ff7a1a';
+  const yellow = '#ffd45a';
+
+  ctx.save();
+  ctx.translate(540, 96);
+  ctx.rotate(0.04);
+  fillRound(ctx, 0, 0, 280, 214, 20, 'rgba(30,30,40,.75)', 'rgba(240,240,240,.55)', 3);
+  ctx.setLineDash([9, 7]);
+  ctx.strokeStyle = 'rgba(240,240,240,.32)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(20, 186);
+  ctx.lineTo(260, 186);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.strokeStyle = 'rgba(255,122,26,.9)';
+  ctx.lineWidth = 4.5;
+  for (let i = 0; i < 2; i++) {
+    ctx.beginPath();
+    ctx.moveTo(36 + i * 24, 150);
+    ctx.lineTo(60 + i * 24, 168);
+    ctx.lineTo(36 + i * 24, 186);
+    ctx.stroke();
+  }
+  ctx.beginPath();
+  ctx.arc(196, 124, 46, 0, Math.PI * 2);
+  ctx.strokeStyle = 'rgba(255,122,26,.55)';
+  ctx.lineWidth = 7;
+  ctx.stroke();
+  txt(ctx, '镜头二 · 回退重演', 20, 38, { size: 16, color: 'rgba(240,240,240,.7)' });
+  ctx.restore();
+
+  ctx.save();
+  ctx.translate(76, 150);
+  ctx.rotate(-0.025);
+  fillRound(ctx, 0, 0, 350, 264, 20, '#1d1d28', orange, 3.5);
+  const cx = 178;
+  const cy = 118;
+  ctx.beginPath();
+  for (let i = 0; i < 24; i++) {
+    const r = i % 2 === 0 ? 82 : 42;
+    const a = (i / 24) * Math.PI * 2 - Math.PI / 2;
+    const px = cx + Math.cos(a) * r;
+    const py = cy + Math.sin(a) * r;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fillStyle = yellow;
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(cx, cy, 26, 0, Math.PI * 2);
+  ctx.fillStyle = '#fff8e8';
+  ctx.fill();
+  ctx.strokeStyle = '#f4f1ea';
+  ctx.lineWidth = 16;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(30, 232);
+  ctx.lineTo(148, 162);
+  ctx.stroke();
+  txt(ctx, '镜头一 · 演到落点', 22, 38, { size: 16, color: 'rgba(240,240,240,.72)' });
+  ctx.restore();
+
+  txt(ctx, '×2', 924, 232, { size: 116, color: orange, weight: 900, align: 'right' });
+  txt(ctx, '接触瞬间', 924, 272, { size: 23, color: '#f4f1ea', weight: 700, align: 'right' });
+  txt(ctx, '重演', 924, 302, { size: 23, color: yellow, weight: 800, align: 'right' });
+
+  wideChrome(p, 'rgba(244,241,234,.82)', 'rgba(255,122,26,.95)');
+  wideFooter(p, '跨镜头动作重叠', 'ACTION OVERLAP · SHOW IT TWICE', '#f4f1ea', 'rgba(244,241,234,.6)');
+  grain(ctx, w, h, 33);
+}
+
+function paintWhipSilhouetteWide(p: PaintContext) {
+  const { ctx, w, h } = p;
+  ctx.fillStyle = '#17143f';
+  ctx.fillRect(0, 0, w, h);
+  ctx.fillStyle = '#f5f0e4';
+  ctx.fillRect(600, 0, w - 600, h - 84);
+
+  const rnd = makeRng(44);
+  const colors = ['#6de4ff', '#ff7a59', '#ffe066', '#f5f0e4'];
+  for (let i = 0; i < 30; i++) {
+    const y = 96 + rnd() * 410;
+    const x = -40 + rnd() * 400;
+    const len = 80 + rnd() * 240;
+    const th = 5 + rnd() * 15;
+    ctx.globalAlpha = 0.35 + rnd() * 0.5;
+    fillRound(ctx, x, y, len, th, th / 2, colors[Math.floor(rnd() * colors.length)]);
+  }
+  ctx.globalAlpha = 1;
+  for (let i = 0; i < 4; i++) {
+    ctx.fillStyle = 'rgba(245,240,228,.16)';
+    ctx.fillRect(0, 140 + i * 104, 600, 3);
+  }
+
+  txt(ctx, '快切', 40, 206, { size: 96, color: '#f5f0e4', weight: 900 });
+  txt(ctx, '同向加速', 44, 244, { size: 19, color: 'rgba(245,240,228,.62)', mono: true });
+
+  txt(ctx, '留白', 700, 392, { size: 88, color: '#16151c', weight: 900, align: 'center' });
+  ctx.strokeStyle = 'rgba(22,21,28,.7)';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(626, 468);
+  ctx.lineTo(930, 468);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(650, 468);
+  ctx.quadraticCurveTo(722, 418, 794, 468);
+  ctx.stroke();
+  for (let i = 0; i < 5; i++) {
+    const x = 668 + i * 27;
+    ctx.beginPath();
+    ctx.moveTo(x, 468);
+    ctx.lineTo(x, 440 - Math.sin((i / 4) * Math.PI) * 12);
+    ctx.strokeStyle = 'rgba(22,21,28,.55)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+
+  const bird = (x: number, y: number, s: number, color: string) => {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(s, s);
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(-60, -8);
+    ctx.quadraticCurveTo(-24, -40, 0, -10);
+    ctx.quadraticCurveTo(26, -42, 62, -14);
+    ctx.quadraticCurveTo(28, -22, 4, 8);
+    ctx.quadraticCurveTo(0, 22, -4, 8);
+    ctx.quadraticCurveTo(-28, -20, -60, -8);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  };
+  bird(606, 350, 1.2, '#0d0c12');
+  bird(812, 152, 0.48, '#16151c');
+  bird(870, 120, 0.36, '#16151c');
+  bird(908, 170, 0.44, '#16151c');
+
+  ctx.fillStyle = '#0f0e14';
+  ctx.fillRect(0, h - 84, w, 84);
+  wideChrome(p, 'rgba(245,240,228,.85)', 'rgba(20,19,24,.72)');
+  wideFooter(p, '同向快切接留白释放', 'WHIP CUTS → NEGATIVE SPACE', '#f5f0e4', 'rgba(245,240,228,.6)');
+  grain(ctx, w, h, 44);
+}
+
+function paintProgressiveSlowmoWide(p: PaintContext) {
+  const { ctx, w, h } = p;
+  ctx.fillStyle = '#120d0e';
+  ctx.fillRect(0, 0, w, h);
+  const red = '#ff3b2f';
+  const yellow = '#ffd166';
+  const cream = '#fff0d0';
+
+  const frames = [
+    { x: 42, w: 56, h: 84, y: 112 },
+    { x: 108, w: 50, h: 92, y: 106 },
+    { x: 170, w: 44, h: 84, y: 114 },
+    { x: 224, w: 38, h: 90, y: 108 },
+    { x: 270, w: 30, h: 84, y: 112 },
+  ];
+  frames.forEach((f, i) => {
+    fillRound(ctx, f.x, f.y, f.w, f.h, 7, i === frames.length - 1 ? red : 'rgba(255,59,47,.14)', red, 3.5);
+    ctx.beginPath();
+    ctx.arc(f.x + f.w / 2, f.y + f.h / 2, Math.min(f.w, f.h) * 0.16, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255,241,208,.7)';
+    ctx.fill();
+  });
+  for (let i = 0; i < 13; i++) {
+    const x = 44 + (i * i) * 0.3 + i * 18;
+    if (x > 330) break;
+    ctx.fillStyle = i > 8 ? yellow : 'rgba(255,209,102,.5)';
+    ctx.fillRect(x, 206, 2.5, 9 + i * 1.1);
+  }
+  txt(ctx, '快切蓄势', 42, 262, { size: 24, color: 'rgba(255,240,208,.8)', weight: 700 });
+  txt(ctx, '→', 336, 178, { size: 60, color: yellow, weight: 500 });
+
+  fillRound(ctx, 404, 96, 516, 376, 28, red);
+  for (let i = 0; i < 4; i++) {
+    ctx.beginPath();
+    ctx.arc(662, 284, 150 - i * 30, 0, Math.PI * 2);
+    ctx.strokeStyle = `rgba(255,240,208,${0.34 - i * 0.06})`;
+    ctx.lineWidth = 4;
+    ctx.stroke();
+  }
+  ctx.beginPath();
+  ctx.arc(662, 284, 104, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(255,240,208,.14)';
+  ctx.fill();
+  txt(ctx, '慢', 662, 348, { size: 172, color: cream, weight: 900, align: 'center' });
+  txt(ctx, '骤慢释放', 434, 444, { size: 22, color: 'rgba(255,240,208,.92)', weight: 800 });
+  txt(ctx, '12f → SLOW', 894, 444, { size: 19, color: 'rgba(255,240,208,.82)', mono: true, align: 'right' });
+
+  wideChrome(p, 'rgba(255,240,208,.85)', 'rgba(255,209,102,.95)');
+  wideFooter(p, '短帧快切接骤慢释放', 'FAST CUTS → SUDDEN SLOW-MO', '#fff0d0', 'rgba(255,240,208,.62)');
+  grain(ctx, w, h, 55);
+}
+
+function paintPointFirstWide(p: PaintContext) {
+  const { ctx, w, h } = p;
+  ctx.fillStyle = '#f0e9d8';
+  ctx.fillRect(0, 0, w, h);
+  const ink = '#141318';
+  const cobalt = '#2249d6';
+
+  txt(ctx, '寒暄', 46, 122, { size: 46, color: 'rgba(20,19,24,.42)', weight: 800 });
+  ctx.strokeStyle = '#d3452f';
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(42, 104);
+  ctx.lineTo(150, 104);
+  ctx.stroke();
+  txt(ctx, '跳过', 164, 116, { size: 17, color: '#d3452f', mono: true });
+
+  fillRound(ctx, 40, 140, 436, 178, 28, ink);
+  ctx.beginPath();
+  ctx.moveTo(96, 318);
+  ctx.lineTo(80, 366);
+  ctx.lineTo(146, 318);
+  ctx.closePath();
+  ctx.fillStyle = ink;
+  ctx.fill();
+  txt(ctx, '先说观点', 72, 224, { size: 62, color: '#fff8e8', weight: 900 });
+  txt(ctx, '“AI 写的纪要，我先核对待办。”', 74, 274, { size: 22, color: 'rgba(255,248,232,.86)', weight: 500, maxWidth: 376 });
+
+  ctx.strokeStyle = cobalt;
+  ctx.lineWidth = 8;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(250, 372);
+  ctx.quadraticCurveTo(270, 402, 320, 406);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(312, 386);
+  ctx.lineTo(332, 410);
+  ctx.lineTo(296, 422);
+  ctx.stroke();
+
+  fillRound(ctx, 520, 148, 392, 250, 16, '#fffdf7', ink, 3.5);
+  ctx.fillStyle = ink;
+  ctx.fillRect(520, 148, 392, 34);
+  for (let i = 0; i < 3; i++) {
+    ctx.beginPath();
+    ctx.arc(542 + i * 18, 165, 5, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255,248,232,.7)';
+    ctx.fill();
+  }
+  fillRound(ctx, 544, 206, 344, 38, 7, 'rgba(34,73,214,.14)');
+  ctx.fillStyle = cobalt;
+  ctx.fillRect(544, 206, 4, 38);
+  ctx.beginPath();
+  ctx.arc(570, 225, 8, 0, Math.PI * 2);
+  ctx.strokeStyle = cobalt;
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+  txt(ctx, '核对第一条待办', 590, 232, { size: 21, color: ink, weight: 700 });
+  ctx.fillStyle = 'rgba(20,19,24,.25)';
+  ctx.fillRect(590, 262, 270, 7);
+  ctx.fillRect(590, 282, 190, 7);
+  txt(ctx, '→ 切到操作画面', 908, 436, { size: 18, color: cobalt, weight: 700, align: 'right' });
+
+  wideChrome(p, 'rgba(20,19,24,.78)', 'rgba(20,19,24,.85)');
+  wideFooter(p, '开头更快说到重点', 'POINT FIRST · THEN THE PROOF', ink, 'rgba(20,19,24,.62)');
+  grain(ctx, w, h, 66, 0.05);
+}
+
+function paintQuestionContrastWide(p: PaintContext) {
+  const { ctx, w, h } = p;
+  ctx.fillStyle = '#c8b8f2';
+  ctx.fillRect(0, 0, 480, h);
+  ctx.fillStyle = '#b9e4c8';
+  ctx.fillRect(480, 0, 480, h);
+  const ink = '#141318';
+  const cobalt = '#2249d6';
+  txt(ctx, '?', 250, 470, { size: 400, color: 'rgba(20,19,24,.08)', weight: 900, align: 'center' });
+
+  const card = (x: number, y: number, rot: number, fill: string, tag: string, caption: [string, string], icon: 'fruit' | 'company') => {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rot);
+    fillRound(ctx, -123, -159, 246, 318, 20, fill, ink, 3.5);
+    txt(ctx, tag, -96, -124, { size: 16, color: 'rgba(20,19,24,.6)', mono: true });
+    txt(ctx, '苹果', -96, -66, { size: 48, color: ink, weight: 900 });
+    if (icon === 'fruit') {
+      ctx.beginPath();
+      ctx.arc(0, 24, 38, 0, Math.PI * 2);
+      ctx.fillStyle = '#ff6b6b';
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 3.5;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.ellipse(18, -22, 16, 7, -0.5, 0, Math.PI * 2);
+      ctx.fillStyle = '#2e8b57';
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+    } else {
+      fillRound(ctx, -50, -16, 100, 76, 8, '#f7f4ff', ink, 3.5);
+      for (let r = 0; r < 2; r++) {
+        for (let c = 0; c < 3; c++) {
+          ctx.fillStyle = r === 0 && c === 0 ? '#ff6b6b' : 'rgba(34,73,214,.35)';
+          ctx.fillRect(-37 + c * 28, -4 + r * 25, 21, 18);
+        }
+      }
+      fillRound(ctx, 48, -118, 46, 46, 12, ink);
+    }
+    txt(ctx, caption[0], -96, 116, { size: 24, color: ink, weight: 700, maxWidth: 200 });
+    ctx.fillStyle = cobalt;
+    ctx.fillRect(-96, 126, 82, 4.5);
+    txt(ctx, caption[1], -96, 150, { size: 17, color: 'rgba(20,19,24,.62)', mono: true });
+    ctx.restore();
+  };
+
+  card(200, 286, -0.045, '#f7f4ff', '例 A', ['把苹果', '切成片'], 'fruit');
+  card(418, 296, 0.045, '#fffdf7', '例 B', ['我在看苹果', '发布会'], 'company');
+
+  ctx.beginPath();
+  ctx.arc(480, 86, 34, 0, Math.PI * 2);
+  ctx.fillStyle = ink;
+  ctx.fill();
+  txt(ctx, '?', 480, 100, { size: 46, color: '#fff8e8', weight: 900, align: 'center' });
+
+  txt(ctx, '先问', 706, 296, { size: 68, color: ink, weight: 900 });
+  txt(ctx, '再对照', 706, 380, { size: 68, color: ink, weight: 900 });
+  txt(ctx, 'QUESTION × CONTRAST', 710, 422, { size: 14, color: 'rgba(20,19,24,.62)', mono: true });
+
+  wideChrome(p, 'rgba(20,19,24,.78)', 'rgba(20,19,24,.85)');
+  wideFooter(p, '抽象概念先提问再对照', 'QUESTION × CONTRAST', ink, 'rgba(20,19,24,.62)');
+  grain(ctx, w, h, 77, 0.05);
+}
+
+function paintGenericWide(p: PaintContext) {
+  const { ctx, w, h, record } = p;
+  const seed = hashString(record.id);
+  const hue = seed % 360;
+  ctx.fillStyle = '#0f0e14';
+  ctx.fillRect(0, 0, w, h);
+  const glow = ctx.createRadialGradient(250, 280, 30, 250, 280, 420);
+  glow.addColorStop(0, `hsla(${hue}, 80%, 62%, .34)`);
+  glow.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, w, h);
+  for (let i = 0; i < 6; i++) {
+    ctx.beginPath();
+    ctx.arc(250, 280, 60 + i * 36, 0, Math.PI * 2);
+    ctx.strokeStyle = `hsla(${(hue + i * 24) % 360}, 80%, 70%, ${0.5 - i * 0.07})`;
+    ctx.lineWidth = 3;
+    ctx.stroke();
+  }
+  const lines = record.shortTitle.match(/.{1,8}/g) ?? [record.shortTitle];
+  lines.slice(0, 3).forEach((line, i) => {
+    txt(ctx, line, 510, 250 + i * 64, { size: 54, color: '#f4f1ea', weight: 900, maxWidth: 410 });
+  });
+  wideChrome(p, 'rgba(244,241,234,.82)', `hsla(${hue}, 80%, 72%, .95)`);
+  wideFooter(p, record.shortTitle, `CASE ${String(record.order).padStart(2, '0')} · ${record.status}`, '#f4f1ea', 'rgba(244,241,234,.6)');
+  grain(ctx, w, h, seed % 9999);
+}
+
+const WIDE_PAINTERS: Record<string, (p: PaintContext) => void> = {
+  'split-seam-motion': paintSplitSeamWide,
+  'kinetic-type-interact': paintKineticTypeWide,
+  'double-action-impact': paintDoubleActionWide,
+  'whip-silhouette-release': paintWhipSilhouetteWide,
+  'progressive-cuts-slowmo': paintProgressiveSlowmoWide,
+  'point-first': paintPointFirstWide,
+  'question-contrast': paintQuestionContrastWide,
+};
+
 /* --------------------------------- 对外接口 --------------------------------- */
 
 const canvasCache = new Map<string, HTMLCanvasElement>();
 const dataUrlCache = new Map<string, string>();
+const wideCanvasCache = new Map<string, HTMLCanvasElement>();
+const wideDataUrlCache = new Map<string, string>();
 
 /** 生成（并缓存）720×1024 的案例海报画布；Canvas 2D 不可用时返回一张纯色画布。 */
 export function getPosterCanvas(record: CaseRecord, total = 7): HTMLCanvasElement {
@@ -811,5 +1381,40 @@ export function getPosterDataUrl(record: CaseRecord, total = 7): string {
     url = '';
   }
   dataUrlCache.set(key, url);
+  return url;
+}
+
+/** 列表视图专用：960×600（8:5）横向完整构图，不裁切竖版海报上的文字。 */
+export function getWidePosterCanvas(record: CaseRecord, total = 7): HTMLCanvasElement {
+  const key = `${record.id}:${total}`;
+  const cached = wideCanvasCache.get(key);
+  if (cached) return cached;
+  const canvas = document.createElement('canvas');
+  canvas.width = WIDE_W;
+  canvas.height = WIDE_H;
+  try {
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      const paint = WIDE_PAINTERS[record.id] ?? paintGenericWide;
+      paint({ ctx, w: WIDE_W, h: WIDE_H, record, total });
+    }
+  } catch {
+    // 绘制失败时保持空白画布，不影响查找与详情
+  }
+  wideCanvasCache.set(key, canvas);
+  return canvas;
+}
+
+export function getWidePosterDataUrl(record: CaseRecord, total = 7): string {
+  const key = `${record.id}:${total}`;
+  const cached = wideDataUrlCache.get(key);
+  if (cached) return cached;
+  let url = '';
+  try {
+    url = getWidePosterCanvas(record, total).toDataURL('image/png');
+  } catch {
+    url = '';
+  }
+  wideDataUrlCache.set(key, url);
   return url;
 }

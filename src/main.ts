@@ -10,7 +10,7 @@ import {
   type StatusFilter,
 } from './lib/query.ts';
 import { escapeHtml, renderInline } from './lib/inline.ts';
-import { getPosterDataUrl } from './lib/posters.ts';
+import { getWidePosterDataUrl } from './lib/posters.ts';
 import { createFallbackBand } from './lib/fallbackBand.ts';
 import { createWebGLStage, isWebGLAvailable, type BandController } from './lib/stage.ts';
 import { createDetail } from './ui/detail.ts';
@@ -51,6 +51,13 @@ const statusButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[
 const clearFiltersBtn = must<HTMLButtonElement>('#clear-filters');
 const resultCount = must<HTMLSpanElement>('#result-count');
 const viewToggle = must<HTMLButtonElement>('#view-toggle');
+const topbar = must<HTMLElement>('.topbar');
+const filterbar = must<HTMLElement>('#filterbar');
+const filterActions = must<HTMLElement>('.filter-actions');
+const filterToggle = must<HTMLButtonElement>('#filter-toggle');
+const filterBadge = must<HTMLSpanElement>('#filter-badge');
+const filterDone = must<HTMLButtonElement>('#filter-done');
+const filterBackdrop = must<HTMLElement>('#filter-backdrop');
 const footerStats = must<HTMLSpanElement>('#footer-stats');
 const toast = must<HTMLDivElement>('#toast');
 const srLive = must<HTMLDivElement>('#sr-live');
@@ -68,6 +75,7 @@ const state = {
   results: [] as CaseRecord[],
   centerIndex: 0,
   grid: false,
+  filterSheetOpen: false,
   reducedMotion: false,
 };
 
@@ -208,6 +216,12 @@ function updateFilterUI() {
     : `共 ${total} 条`;
   titleFilter.hidden = !active;
   titleFilter.textContent = active ? `筛选命中 ${state.results.length} / ${total}` : '';
+  // 手机端“筛选”入口：角标提示已启用的条件数，面板按钮实时显示命中条数
+  const facetCount = (f.query.trim() ? 1 : 0) + (f.scope !== 'all' ? 1 : 0) + (f.status !== 'all' ? 1 : 0);
+  filterBadge.hidden = facetCount === 0;
+  filterBadge.textContent = String(facetCount);
+  filterToggle.setAttribute('aria-label', facetCount ? `筛选面板，已启用 ${facetCount} 项条件` : '筛选面板');
+  filterDone.textContent = `查看 ${state.results.length} 条结果`;
   if (state.results.length === 0) {
     const q = f.query.trim();
     emptyDesc.textContent = q
@@ -234,9 +248,10 @@ function renderGrid() {
   if (!state.grid) return;
   const html = state.results
     .map((record) => {
-      const poster = getPosterDataUrl(record, total);
+      // 列表视图使用 8:5 横向完整构图，避免裁切竖版海报上的大字与标签
+      const poster = getWidePosterDataUrl(record, total);
       const media = poster
-        ? `<img src="${poster}" alt="" width="720" height="1024" loading="lazy" />`
+        ? `<img src="${poster}" alt="" width="960" height="600" loading="lazy" />`
         : `<span class="grid-poster-plain">${escapeHtml(record.shortTitle)}</span>`;
       const source =
         record.source.kind === 'external'
@@ -291,8 +306,44 @@ function clearQuery() {
   searchInput.focus();
 }
 
+function isMobileLayout(): boolean {
+  return window.matchMedia('(max-width: 760px)').matches;
+}
+
+/** 手机端把“列表视图”按钮移到顶栏与“筛选”并排；桌面端放回筛选栏右侧。 */
+function syncLayout() {
+  if (isMobileLayout()) {
+    if (viewToggle.parentElement !== topbar) topbar.appendChild(viewToggle);
+  } else {
+    if (viewToggle.parentElement !== filterActions) filterActions.appendChild(viewToggle);
+    if (state.filterSheetOpen) closeFilterSheet(false);
+  }
+}
+
+function openFilterSheet() {
+  if (state.filterSheetOpen || !isMobileLayout()) return;
+  state.filterSheetOpen = true;
+  updateFilterUI();
+  filterbar.classList.add('is-open');
+  filterBackdrop.hidden = false;
+  filterToggle.setAttribute('aria-expanded', 'true');
+  app.dataset.filter = 'open';
+  filterDone.focus({ preventScroll: true });
+}
+
+function closeFilterSheet(restoreFocus = true) {
+  if (!state.filterSheetOpen) return;
+  state.filterSheetOpen = false;
+  filterbar.classList.remove('is-open');
+  filterBackdrop.hidden = true;
+  filterToggle.setAttribute('aria-expanded', 'false');
+  app.dataset.filter = 'closed';
+  if (restoreFocus && isMobileLayout()) filterToggle.focus({ preventScroll: true });
+}
+
 function setGrid(open: boolean) {
   if (state.grid === open) return;
+  closeFilterSheet(false);
   state.grid = open;
   app.dataset.view = open ? 'grid' : 'band';
   viewToggle.setAttribute('aria-pressed', String(open));
@@ -310,6 +361,7 @@ function hashCaseId(): string | null {
 }
 
 function openDetail(record: CaseRecord, opts: { push?: boolean } = {}) {
+  closeFilterSheet(false);
   const push = opts.push !== false;
   detail.open(record);
   if (push) history.pushState({ caseId: record.id }, '', `#/case/${record.id}`);
@@ -385,6 +437,12 @@ function bindEvents() {
     });
   }
   viewToggle.addEventListener('click', () => setGrid(!state.grid));
+  filterToggle.addEventListener('click', () => {
+    if (state.filterSheetOpen) closeFilterSheet();
+    else openFilterSheet();
+  });
+  filterDone.addEventListener('click', () => closeFilterSheet());
+  filterBackdrop.addEventListener('click', () => closeFilterSheet());
   must<HTMLButtonElement>('#prev-btn').addEventListener('click', () => controller?.prev());
   must<HTMLButtonElement>('#next-btn').addEventListener('click', () => controller?.next());
   must<HTMLButtonElement>('#open-center').addEventListener('click', () => controller?.openCenter());
@@ -398,6 +456,38 @@ function bindEvents() {
 
   window.addEventListener('keydown', (event) => {
     if (detail.isOpen()) return;
+    if (state.filterSheetOpen) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeFilterSheet();
+        return;
+      }
+      if (event.key === 'Tab') {
+        // 面板打开时把焦点留在“筛选”按钮与面板控件之间
+        const items = [filterToggle, ...Array.from(filterbar.querySelectorAll<HTMLElement>('button:not([disabled])'))].filter(
+          (el) => !el.hidden && el.getClientRects().length > 0,
+        );
+        if (items.length > 0) {
+          const first = items[0];
+          const last = items[items.length - 1];
+          const activeEl = document.activeElement as HTMLElement | null;
+          if (event.shiftKey) {
+            if (activeEl === first || !items.includes(activeEl as HTMLElement)) {
+              event.preventDefault();
+              last.focus();
+            }
+          } else if (activeEl === last || !items.includes(activeEl as HTMLElement)) {
+            event.preventDefault();
+            first.focus();
+          } else if (activeEl === first && items.length > 1) {
+            // 从顶栏“筛选”按钮进入面板，而不是跳到后面的“列表视图”
+            event.preventDefault();
+            items[1].focus();
+          }
+        }
+      }
+      return;
+    }
     const target = event.target as HTMLElement | null;
     const typing =
       target instanceof HTMLInputElement ||
@@ -444,6 +534,8 @@ function bindEvents() {
     document.documentElement.dataset.reduced = String(event.matches);
     controller?.setReducedMotion(event.matches);
   });
+
+  window.matchMedia('(max-width: 760px)').addEventListener('change', syncLayout);
 }
 
 function renderFooterStats() {
@@ -471,6 +563,7 @@ function init() {
   state.reducedMotion = mq.matches;
   document.documentElement.dataset.reduced = String(mq.matches);
   bindEvents();
+  syncLayout();
   const results = filterCases(allCases, state.filter);
   state.results = results;
   state.centerIndex = 0;
