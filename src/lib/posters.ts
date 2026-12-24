@@ -25,6 +25,9 @@ const COVER_LABELS: Record<string, string> = {
   'progressive-cuts-slowmo': '快切慢放',
   'point-first': '重点前置',
   'question-contrast': '提问对照',
+  'local-focus-spotlight': '局部聚焦',
+  'shape-match-transition': '同形转场',
+  'rhythmic-type-layout': '节拍排版',
 };
 
 export function coverLabel(record: CaseRecord): string {

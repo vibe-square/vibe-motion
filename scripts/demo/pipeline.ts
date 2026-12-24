@@ -723,9 +723,24 @@ export async function renderBatch(options: RenderBatchOptions): Promise<BatchRen
     await server.close();
   }
 
+  // 若使用 --only 局部重跑且已有报告，合并保留其余未重跑条目，方便单条修复后直接复验全批
+  const reportPath = join(outDir, 'render-report.json');
+  let mergedItems = items;
+  if (options.only && options.only.length > 0 && existsSync(reportPath)) {
+    try {
+      const prev = JSON.parse(readFileSync(reportPath, 'utf8')) as BatchRenderReport;
+      const bySlug = new Map<string, EffectRenderResult>();
+      for (const oldItem of prev.items ?? []) bySlug.set(oldItem.slug, oldItem);
+      for (const fresh of items) bySlug.set(fresh.slug, fresh);
+      mergedItems = [...bySlug.values()].sort((a, b) => a.slug.localeCompare(b.slug));
+    } catch {
+      mergedItems = items;
+    }
+  }
+
   // 批次内跨作品去重检测（caseId 冲突 + 画面指纹高度雷同）
   const seenCaseIds = new Map<string, string>();
-  for (const item of items) {
+  for (const item of mergedItems) {
     const cid = item.meta?.caseId;
     if (cid) {
       const prev = seenCaseIds.get(cid);
@@ -741,11 +756,11 @@ export async function renderBatch(options: RenderBatchOptions): Promise<BatchRen
       }
     }
   }
-  for (let i = 0; i < items.length; i++) {
-    const a = items[i];
+  for (let i = 0; i < mergedItems.length; i++) {
+    const a = mergedItems[i];
     if (!a.frames?.fingerprint?.length) continue;
-    for (let j = i + 1; j < items.length; j++) {
-      const b = items[j];
+    for (let j = i + 1; j < mergedItems.length; j++) {
+      const b = mergedItems[j];
       if (!b.frames?.fingerprint?.length) continue;
       const dist = fingerprintDistance(a.frames.fingerprint, b.frames.fingerprint);
       if (dist < 2.2) {
@@ -766,16 +781,16 @@ export async function renderBatch(options: RenderBatchOptions): Promise<BatchRen
     outDir,
     config: { width, height, fps, maxSizeKb },
     summary: {
-      total: items.length,
-      passed: items.filter((i) => i.passed).length,
-      failed: items.filter((i) => !i.passed).length,
-      renderPassed: items.filter((i) => i.verification.renderPassed).length,
-      variantPassed: items.filter((i) => i.verification.variantPassed).length,
+      total: mergedItems.length,
+      passed: mergedItems.filter((i) => i.passed).length,
+      failed: mergedItems.filter((i) => !i.passed).length,
+      renderPassed: mergedItems.filter((i) => i.verification.renderPassed).length,
+      variantPassed: mergedItems.filter((i) => i.verification.variantPassed).length,
       promptReproduced: 0,
     },
-    items,
+    items: mergedItems,
   };
 
-  writeFileSync(join(outDir, 'render-report.json'), JSON.stringify(report, null, 2) + '\n', 'utf8');
+  writeFileSync(reportPath, JSON.stringify(report, null, 2) + '\n', 'utf8');
   return report;
 }

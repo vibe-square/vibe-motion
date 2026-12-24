@@ -49,6 +49,10 @@ function formatSeconds(sec: number): string {
   return tenths > 0 && tenths < 10 ? `${mm}:${ss}.${tenths}` : `${mm}:${ss}`;
 }
 
+function stripTrailingPeriod(text: string): string {
+  return text.trim().replace(/[。．.]+$/, '');
+}
+
 function escapeTableCell(text: string): string {
   return text.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ').trim();
 }
@@ -129,7 +133,7 @@ export function generateNewCaseMarkdown(meta: EffectMeta): string {
     '## 剪前与剪后',
     '',
     `- **剪前** ${meta.problem}`,
-    `- **剪后** ${meta.technique}，最终达成“${meta.outcome}”。站内已附 ${meta.duration} 秒原创视觉演示供回看节奏。`,
+    `- **剪后** ${stripTrailingPeriod(meta.technique)}，最终达成“${stripTrailingPeriod(meta.outcome)}”。站内已附 ${meta.duration} 秒原创视觉演示供回看节奏。`,
     '',
     '## 节奏与切点',
     '',
@@ -151,7 +155,7 @@ export function generateNewCaseMarkdown(meta: EffectMeta): string {
     '',
     '## 回看与实测',
     '',
-    `- **怎么回看** 静音回看站内 ${meta.duration} 秒视觉演示的关键节拍，再对照自己套用提示词前后的版本，检查是否达到“${meta.outcome}”。`,
+    `- **怎么回看** 静音回看站内 ${meta.duration} 秒视觉演示的关键节拍，再对照自己套用提示词前后的版本，检查是否达到“${stripTrailingPeriod(meta.outcome)}”。`,
     `- **实测记录** 站内原创视觉演示已通过离线渲染与变体替换验证（renderPassed / variantPassed）；提示词尚未用真实拍摄素材独立试剪（promptReproduced=false），不计为“已复现”。`,
     '',
   ].join('\n');
@@ -335,12 +339,24 @@ export function runIngest(options: IngestOptions): IngestResult {
       }
     }
 
-    const nextManifest: DemoManifest = {
-      version: 1,
-      generatedAt: new Date().toISOString(),
-      items: mergedItems,
-    };
-    writeFileSync(manifestPath, JSON.stringify(nextManifest, null, 2) + '\n', 'utf8');
+    let existingItemsJson = '';
+    if (existsSync(manifestPath)) {
+      try {
+        const prev = JSON.parse(readFileSync(manifestPath, 'utf8')) as DemoManifest;
+        existingItemsJson = JSON.stringify(prev.items ?? []);
+      } catch {
+        existingItemsJson = '';
+      }
+    }
+    const nextItemsJson = JSON.stringify(mergedItems);
+    if (existingItemsJson !== nextItemsJson) {
+      const nextManifest: DemoManifest = {
+        version: 1,
+        generatedAt: new Date().toISOString(),
+        items: mergedItems,
+      };
+      writeFileSync(manifestPath, JSON.stringify(nextManifest, null, 2) + '\n', 'utf8');
+    }
 
     const rowsToAppend = accepted
       .filter((p) => p.readmeAction === 'append-row')

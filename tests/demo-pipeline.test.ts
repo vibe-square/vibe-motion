@@ -328,3 +328,39 @@ test('runIngest：支持预检、拒绝失败项、保护手工案例、且重�
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('已入库的 10 组原创 Demo 清单、静态成片与案例关联完整且未误标复现', () => {
+  const root = new URL('..', import.meta.url).pathname;
+  const manifestPath = join(root, 'public', 'demos', 'manifest.json');
+  assert.equal(existsSync(manifestPath), true, 'public/demos/manifest.json 应已生成');
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as DemoManifest;
+  assert.equal(manifest.items.length, 10);
+
+  const readme = readFileSync(join(root, 'README.md'), 'utf8');
+  const caseFiles = [
+    'split-seam-motion.md',
+    'kinetic-type-interact.md',
+    'double-action-impact.md',
+    'whip-silhouette-release.md',
+    'progressive-cuts-slowmo.md',
+    'point-first.md',
+    'question-contrast.md',
+    'local-focus-spotlight.md',
+    'shape-match-transition.md',
+    'rhythmic-type-layout.md',
+  ].map((name) => ({ name, content: readFileSync(join(root, 'examples', name), 'utf8') }));
+
+  const attached = attachDemoManifest(parseLibrary(readme, caseFiles), manifest);
+  assert.equal(attached.length, 10);
+  for (const rec of attached) {
+    assert.ok(rec.demo, `${rec.id} 应挂载原创 Demo`);
+    assert.equal(rec.demo.verification.renderPassed, true);
+    assert.equal(rec.demo.verification.variantPassed, true);
+    assert.equal(rec.demo.verification.promptReproduced, false);
+    assert.notEqual(rec.status, '已复现');
+    const videoFile = join(root, 'public', rec.demo.videoUrl.replace(/^\/+/, ''));
+    const posterFile = join(root, 'public', rec.demo.posterUrl.replace(/^\/+/, ''));
+    assert.equal(existsSync(videoFile), true, `missing ${videoFile}`);
+    assert.equal(existsSync(posterFile), true, `missing ${posterFile}`);
+  }
+});

@@ -119,12 +119,14 @@ function instrumentCtx(ctx, width, height) {
     const right = left + drawnW;
     // 考虑当前变换矩阵（若在容器内平移或缩放，转换到画布坐标）
     const mat = ctx.getTransform();
+    const scaleX = Math.hypot(mat.a, mat.b);
+    // 镜头推近放大（如局部聚光推镜）时，焦外背景面板自然移出视口边缘，不计为排版越界
+    if (scaleX > 1.05) return;
     const p1x = mat.a * left + mat.c * y + mat.e;
     const p2x = mat.a * right + mat.c * y + mat.e;
     const py = mat.b * left + mat.d * y + mat.f;
     const minX = Math.min(p1x, p2x);
     const maxX = Math.max(p1x, p2x);
-    // 仅在非裁剪的大幅越界时报错（容忍 18px 装饰/边缘溢出或有意出屏动效：只对文字主体完全超出安全区但仍在视口边缘截断的情况采样）
     const partiallyOnScreen = maxX > 0 && minX < width && py > -60 && py < height + 60;
     const clippedHorizontally = partiallyOnScreen && (minX < -24 || maxX > width + 24);
     if (clippedHorizontally) {

@@ -20,7 +20,7 @@ const byId = (id: string) => {
   return found;
 };
 
-test('解析 README 索引顺序与全部 7 条真实案例', () => {
+test('解析 README 索引顺序与全部 10 条真实案例', () => {
   assert.deepEqual(
     cases.map((c) => c.id),
     [
@@ -31,14 +31,17 @@ test('解析 README 索引顺序与全部 7 条真实案例', () => {
       'progressive-cuts-slowmo',
       'point-first',
       'question-contrast',
+      'local-focus-spotlight',
+      'shape-match-transition',
+      'rhythmic-type-layout',
     ],
   );
   assert.deepEqual(
     cases.map((c) => c.order),
-    [1, 2, 3, 4, 5, 6, 7],
+    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
   );
   assert.equal(cases.filter((c) => c.status === '参考').length, 5);
-  assert.equal(cases.filter((c) => c.status === '示意').length, 2);
+  assert.equal(cases.filter((c) => c.status === '示意').length, 5);
   assert.equal(cases.filter((c) => c.status === '已复现').length, 0);
   // 模板文件不被当作案例
   assert.ok(!cases.some((c) => c.id === 'TEMPLATE'));
@@ -246,14 +249,20 @@ test('按问题、手法、预期效果分别筛选', () => {
 });
 
 test('状态筛选、组合筛选与无结果', () => {
-  assert.deepEqual(ids({ status: '示意' }), ['point-first', 'question-contrast']);
+  assert.deepEqual(ids({ status: '示意' }), [
+    'point-first',
+    'question-contrast',
+    'local-focus-spotlight',
+    'shape-match-transition',
+    'rhythmic-type-layout',
+  ]);
   assert.deepEqual(ids({ status: '已复现' }), []);
   assert.deepEqual(ids({ query: '快切', scope: 'all' }), ['whip-silhouette-release', 'progressive-cuts-slowmo']);
   assert.deepEqual(ids({ query: '切镜 发飘', scope: 'all' }), ['double-action-impact']);
   assert.deepEqual(ids({ query: '不存在的关键词xyz' }), []);
-  assert.deepEqual(ids({ query: '  标题  ' }), ['kinetic-type-interact']);
-  assert.equal(ids({}).length, 7);
-  assert.equal(filterCases(cases, baseFilter).length, 7);
+  assert.deepEqual(ids({ query: '  标题  ' }), ['kinetic-type-interact', 'rhythmic-type-layout']);
+  assert.equal(ids({}).length, 10);
+  assert.equal(filterCases(cases, baseFilter).length, 10);
 });
 
 test('不按平台或创作场景分类：结果只由问题、效果、手法与文本决定', () => {
@@ -270,7 +279,7 @@ test('筛选状态判断与清除后恢复全部', () => {
   assert.equal(hasActiveFilter({ ...baseFilter, query: '标题' }), true);
   assert.equal(hasActiveFilter({ ...baseFilter, scope: 'effect' }), true);
   assert.equal(hasActiveFilter({ ...baseFilter, status: '参考' }), true);
-  assert.equal(filterCases(cases, baseFilter).length, 7);
+  assert.equal(filterCases(cases, baseFilter).length, 10);
 });
 
 test('提示词替换变量：全部替换、重复替换、未填写保留占位', () => {
