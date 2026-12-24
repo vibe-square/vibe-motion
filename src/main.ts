@@ -13,6 +13,7 @@ import { escapeHtml, renderInline } from './lib/inline.ts';
 import { getWidePosterDataUrl } from './lib/posters.ts';
 import { createFallbackBand } from './lib/fallbackBand.ts';
 import { createWebGLStage, isWebGLAvailable, type BandController } from './lib/stage.ts';
+import { createPreviewVideoController, isCoarsePointer } from './lib/videoPreview.ts';
 import { createDetail } from './ui/detail.ts';
 
 const allCases = caseRepository
@@ -66,6 +67,7 @@ const titleStatus = must<HTMLSpanElement>('#title-status');
 const titleFilter = must<HTMLSpanElement>('#title-filter');
 const titleMain = must<HTMLHeadingElement>('#title-main');
 const titleSub = must<HTMLParagraphElement>('#title-sub');
+const previewCenterBtn = must<HTMLButtonElement>('#preview-center');
 const titleSourceLink = must<HTMLAnchorElement>('#title-source-link');
 const titleSourceText = must<HTMLSpanElement>('#title-source-text');
 const ruleTick = must<HTMLElement>('#rule-tick');
@@ -77,6 +79,7 @@ const state = {
   grid: false,
   filterSheetOpen: false,
   reducedMotion: false,
+  previewCaseId: null as string | null,
 };
 
 let controller: BandController | null = null;
@@ -86,6 +89,70 @@ let detailOpen = false;
 let toastTimer = 0;
 let announceTimer = 0;
 let detail: ReturnType<typeof createDetail>;
+
+const gridPreviewVideo = createPreviewVideoController();
+let gridPreviewCard: HTMLElement | null = null;
+let gridPreviewPinned = false;
+let gridHoverTimer = 0;
+
+function stopGridPreview() {
+  window.clearTimeout(gridHoverTimer);
+  gridHoverTimer = 0;
+  if (gridPreviewCard) {
+    gridPreviewCard.classList.remove('is-previewing');
+    const playBtn = gridPreviewCard.querySelector<HTMLButtonElement>('.grid-demo-toggle');
+    if (playBtn) {
+      playBtn.setAttribute('aria-pressed', 'false');
+      playBtn.textContent = '▶ 预览';
+    }
+    gridPreviewCard = null;
+  }
+  gridPreviewPinned = false;
+  gridPreviewVideo.stop();
+  gridPreviewVideo.element.remove();
+}
+
+function startGridPreview(card: HTMLElement, record: CaseRecord, pinned: boolean) {
+  const demo = record.demo;
+  if (!demo?.videoUrl) return;
+  const stage = card.querySelector<HTMLElement>('.grid-demo-frame');
+  if (!stage) return;
+  window.clearTimeout(gridHoverTimer);
+  if (gridPreviewCard === card) {
+    gridPreviewPinned = gridPreviewPinned || pinned;
+    return;
+  }
+  stopGridPreview();
+  gridPreviewCard = card;
+  gridPreviewPinned = pinned;
+  const videoEl = gridPreviewVideo.element;
+  videoEl.className = 'grid-demo-video';
+  stage.appendChild(videoEl);
+  const playBtn = card.querySelector<HTMLButtonElement>('.grid-demo-toggle');
+  if (playBtn) {
+    playBtn.setAttribute('aria-pressed', 'true');
+    playBtn.textContent = '■ 停止';
+  }
+  gridPreviewVideo.start(demo.videoUrl, {
+    onReady: () => {
+      if (gridPreviewCard === card) card.classList.add('is-previewing');
+    },
+    onError: () => {
+      if (gridPreviewCard === card) stopGridPreview();
+    },
+  });
+}
+
+function syncPreviewButton() {
+  const record = state.results[state.centerIndex];
+  const hasDemo = Boolean(record?.demo?.videoUrl);
+  previewCenterBtn.hidden = !hasDemo;
+  if (!hasDemo || !record) return;
+  const active = state.previewCaseId === record.id;
+  previewCenterBtn.setAttribute('aria-pressed', String(active));
+  previewCenterBtn.classList.toggle('is-playing', active);
+  previewCenterBtn.textContent = active ? '■ 停止预览' : '▶ 预览 Demo';
+}
 
 /* ------------------------------ 标题与中心案例 ------------------------------ */
 
@@ -97,6 +164,7 @@ function renderTitleFor(index: number, animate = false) {
   titleStatus.className = `status-chip ${STATUS_CLASS[record.status] ?? ''}`;
   titleMain.textContent = record.shortTitle;
   titleSub.innerHTML = renderInline(record.problem || record.expectedEffect);
+  syncPreviewButton();
   if (record.source.kind === 'external' && record.source.url) {
     titleSourceLink.hidden = false;
     titleSourceLink.href = record.source.url;
@@ -150,6 +218,10 @@ function mountBand(records: CaseRecord[], initialIndex = 0) {
     onCenterChange: (index: number) => handleCenterChange(index),
     onOpen: (record: CaseRecord) => openDetail(record),
     onContextLost: () => handleContextLost(),
+    onPreviewChange: (caseId: string | null) => {
+      state.previewCaseId = caseId;
+      syncPreviewButton();
+    },
   };
   const forceFallback = webglDisabled || new URLSearchParams(location.search).has('nogl');
   if (!forceFallback && isWebGLAvailable()) {
@@ -245,31 +317,57 @@ function syncUrl() {
 }
 
 function renderGrid() {
+  stopGridPreview();
   if (!state.grid) return;
   const html = state.results
     .map((record) => {
-      // 列表视图使用 8:5 横向完整构图，避免裁切竖版海报上的大字与标签
-      const poster = getWidePosterDataUrl(record, total);
-      const media = poster
-        ? `<img src="${poster}" alt="" width="960" height="600" loading="lazy" />`
-        : `<span class="grid-poster-plain">${escapeHtml(record.shortTitle)}</span>`;
+      const demo = record.demo;
+      let media: string;
+      if (demo?.posterUrl) {
+        const fallbackPoster = getWidePosterDataUrl(record, total);
+        media = `
+          <span class="grid-demo-backdrop" style="background-image:url('${escapeHtml(demo.posterUrl)}')" aria-hidden="true"></span>
+          <span class="grid-demo-frame">
+            <img src="${escapeHtml(demo.posterUrl)}" alt="" width="720" height="1280" loading="lazy" ${fallbackPoster ? `data-fallback="${escapeHtml(fallbackPoster)}"` : ''} />
+          </span>
+          <span class="demo-pill-badge">DEMO · ${Math.round(demo.duration)}s</span>
+          <button type="button" class="grid-demo-toggle" data-grid-preview="${escapeHtml(record.id)}" aria-pressed="false" aria-label="预览 ${escapeHtml(record.shortTitle)} Demo">▶ 预览</button>`;
+      } else {
+        // 无 Demo 时继续使用 8:5 横向完整构图，避免裁切竖版海报上的大字与标签
+        const poster = getWidePosterDataUrl(record, total);
+        media = poster
+          ? `<img src="${poster}" alt="" width="960" height="600" loading="lazy" />`
+          : `<span class="grid-poster-plain">${escapeHtml(record.shortTitle)}</span>`;
+      }
       const source =
         record.source.kind === 'external'
           ? `原片 ${escapeHtml(record.source.timeRange ?? '')}${record.source.author ? ` · ${escapeHtml(record.source.author)}` : ''}`
-          : '文字示意 · 无原片';
+          : demo
+            ? `原创 Demo · ${escapeHtml(demo.promptOrigin)}`
+            : '文字示意 · 无原片';
       return `
-        <button type="button" class="grid-card" data-case-id="${escapeHtml(record.id)}">
-          <span class="grid-poster">${media}</span>
+        <article class="grid-card${demo ? ' has-demo' : ''}" data-case-id="${escapeHtml(record.id)}" tabindex="0" role="button" aria-label="打开案例：${escapeHtml(record.title)}">
+          <span class="grid-poster${demo ? ' grid-poster-demo' : ''}">${media}</span>
           <span class="grid-body">
             <span class="grid-kicker"><span class="mono">${String(record.order).padStart(2, '0')}</span>${statusChipHtml(record.status)}</span>
             <strong class="grid-title">${escapeHtml(record.title)}</strong>
             <span class="grid-effect">${renderInline(record.expectedEffect)}</span>
             <span class="grid-meta">${source}</span>
           </span>
-        </button>`;
+        </article>`;
     })
     .join('');
   gridView.innerHTML = html;
+  gridView.querySelectorAll<HTMLImageElement>('img[data-fallback]').forEach((img) => {
+    img.addEventListener(
+      'error',
+      () => {
+        const fb = img.dataset.fallback;
+        if (fb) img.src = fb;
+      },
+      { once: true },
+    );
+  });
 }
 
 function applyFilters() {
@@ -344,6 +442,8 @@ function closeFilterSheet(restoreFocus = true) {
 function setGrid(open: boolean) {
   if (state.grid === open) return;
   closeFilterSheet(false);
+  stopGridPreview();
+  controller?.stopPreview();
   state.grid = open;
   app.dataset.view = open ? 'grid' : 'band';
   viewToggle.setAttribute('aria-pressed', String(open));
@@ -362,6 +462,8 @@ function hashCaseId(): string | null {
 
 function openDetail(record: CaseRecord, opts: { push?: boolean } = {}) {
   closeFilterSheet(false);
+  stopGridPreview();
+  controller?.stopPreview();
   const push = opts.push !== false;
   detail.open(record);
   if (push) history.pushState({ caseId: record.id }, '', `#/case/${record.id}`);
@@ -446,12 +548,79 @@ function bindEvents() {
   must<HTMLButtonElement>('#prev-btn').addEventListener('click', () => controller?.prev());
   must<HTMLButtonElement>('#next-btn').addEventListener('click', () => controller?.next());
   must<HTMLButtonElement>('#open-center').addEventListener('click', () => controller?.openCenter());
+  previewCenterBtn.addEventListener('click', () => {
+    controller?.toggleCenterPreview();
+  });
+  previewCenterBtn.addEventListener('focus', () => {
+    if (state.reducedMotion || isCoarsePointer() || state.grid || detailOpen) return;
+    if (!controller?.getPreviewCaseId()) controller?.startCenterPreview(false);
+  });
+  previewCenterBtn.addEventListener('blur', () => {
+    if (previewCenterBtn.getAttribute('aria-pressed') === 'true') return;
+    controller?.stopPreview();
+  });
   gridView.addEventListener('click', (event) => {
     const target = event.target as HTMLElement | null;
+    const toggleBtn = target?.closest<HTMLButtonElement>('[data-grid-preview]');
+    if (toggleBtn) {
+      event.stopPropagation();
+      const card = toggleBtn.closest<HTMLElement>('[data-case-id]');
+      const record = caseRepository.get(toggleBtn.dataset.gridPreview ?? '');
+      if (!card || !record?.demo) return;
+      if (gridPreviewCard === card) stopGridPreview();
+      else startGridPreview(card, record, true);
+      return;
+    }
     const card = target?.closest<HTMLElement>('[data-case-id]');
     if (!card) return;
     const record = caseRepository.get(card.dataset.caseId ?? '');
     if (record) openDetail(record);
+  });
+  gridView.addEventListener('keydown', (event) => {
+    const target = event.target as HTMLElement | null;
+    if (!target || !target.matches('[data-case-id]')) return;
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      const record = caseRepository.get(target.dataset.caseId ?? '');
+      if (record) openDetail(record);
+    }
+  });
+  gridView.addEventListener('pointerover', (event) => {
+    if (event.pointerType !== 'mouse' || state.reducedMotion || isCoarsePointer() || gridPreviewPinned) return;
+    const target = event.target as HTMLElement | null;
+    const card = target?.closest<HTMLElement>('.grid-card.has-demo');
+    if (!card || gridPreviewCard === card) return;
+    const record = caseRepository.get(card.dataset.caseId ?? '');
+    if (!record?.demo) return;
+    window.clearTimeout(gridHoverTimer);
+    gridHoverTimer = window.setTimeout(() => {
+      if (state.grid && !state.reducedMotion && !gridPreviewPinned) startGridPreview(card, record, false);
+    }, 120);
+  });
+  gridView.addEventListener('pointerout', (event) => {
+    const target = event.target as HTMLElement | null;
+    const card = target?.closest<HTMLElement>('.grid-card.has-demo');
+    if (!card) return;
+    const related = event.relatedTarget as Node | null;
+    if (related && card.contains(related)) return;
+    window.clearTimeout(gridHoverTimer);
+    if (gridPreviewCard === card && !gridPreviewPinned) stopGridPreview();
+  });
+  gridView.addEventListener('focusin', (event) => {
+    if (state.reducedMotion || isCoarsePointer() || gridPreviewPinned) return;
+    const target = event.target as HTMLElement | null;
+    const card = target?.closest<HTMLElement>('.grid-card.has-demo');
+    if (!card) return;
+    const record = caseRepository.get(card.dataset.caseId ?? '');
+    if (record?.demo) startGridPreview(card, record, false);
+  });
+  gridView.addEventListener('focusout', (event) => {
+    const target = event.target as HTMLElement | null;
+    const card = target?.closest<HTMLElement>('.grid-card.has-demo');
+    if (!card) return;
+    const related = event.relatedTarget as Node | null;
+    if (related && card.contains(related)) return;
+    if (gridPreviewCard === card && !gridPreviewPinned) stopGridPreview();
   });
 
   window.addEventListener('keydown', (event) => {
@@ -533,6 +702,7 @@ function bindEvents() {
     state.reducedMotion = event.matches;
     document.documentElement.dataset.reduced = String(event.matches);
     controller?.setReducedMotion(event.matches);
+    if (event.matches && !gridPreviewPinned) stopGridPreview();
   });
 
   window.matchMedia('(max-width: 760px)').addEventListener('change', syncLayout);
@@ -540,7 +710,9 @@ function bindEvents() {
 
 function renderFooterStats() {
   const count = (status: string) => allCases.filter((c) => c.status === status).length;
-  footerStats.textContent = `共 ${total} 条 · 参考 ${count('参考')} · 示意 ${count('示意')} · 已复现 ${count('已复现')}`;
+  const demoCount = allCases.filter((c) => Boolean(c.demo)).length;
+  const demoPart = demoCount > 0 ? ` · 原创 Demo ${demoCount}` : '';
+  footerStats.textContent = `共 ${total} 条${demoPart} · 参考 ${count('参考')} · 示意 ${count('示意')} · 已复现 ${count('已复现')}`;
 }
 
 function init() {

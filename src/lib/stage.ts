@@ -7,18 +7,22 @@ import {
   PlaneGeometry,
   Scene,
   ShaderMaterial,
+  Texture,
   Vector2,
   Vector3,
+  VideoTexture,
   WebGLRenderer,
   WebGLRenderTarget,
 } from 'three';
 import type { CaseRecord } from '../data/types.ts';
 import { coverLabel, getPosterCanvas } from './posters.ts';
+import { createPreviewVideoController, isCoarsePointer } from './videoPreview.ts';
 
 export interface StageCallbacks {
   onCenterChange(index: number, record: CaseRecord): void;
   onOpen(record: CaseRecord): void;
   onContextLost?(): void;
+  onPreviewChange?(caseId: string | null): void;
 }
 
 export interface StageOptions extends StageCallbacks {
@@ -38,6 +42,10 @@ export interface BandController {
   goTo(index: number): void;
   getCenterIndex(): number;
   openCenter(): void;
+  toggleCenterPreview(): boolean;
+  startCenterPreview(pinned?: boolean): void;
+  stopPreview(): void;
+  getPreviewCaseId(): string | null;
   setReducedMotion(reduced: boolean): void;
   setActive(active: boolean): void;
   dispose(): void;
@@ -96,12 +104,32 @@ uniform float uSeed;
 uniform float uL;
 uniform float uHov;
 uniform float uFocus;
+uniform float uTexAspect;
 uniform vec2 uSize;
 varying vec2 vUv;
 float h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float rb(vec2 p, vec2 b, float r) {
   vec2 q = abs(p) - b + r;
   return length(max(q, 0.)) + min(max(q.x, q.y), 0.) - r;
+}
+vec3 sampleCardTex(vec2 uv) {
+  if (uTexAspect > 0.01 && uSize.y > 0.01) {
+    float cardAspect = uSize.x / uSize.y;
+    if (cardAspect > uTexAspect * 1.18) {
+      // 较宽的卡片（如移动端）用等比完整展示，避免裁切竖版 Demo 标题
+      float scale = cardAspect / uTexAspect;
+      float nx = (uv.x - 0.5) * scale + 0.5;
+      if (nx < 0.0 || nx > 1.0) return vec3(0.055, 0.052, 0.075);
+      return texture2D(uTex, vec2(nx, uv.y)).rgb;
+    }
+    if (cardAspect > uTexAspect) {
+      float scale = uTexAspect / cardAspect;
+      return texture2D(uTex, vec2(uv.x, (uv.y - 0.5) * scale + 0.5)).rgb;
+    }
+    float scale = cardAspect / uTexAspect;
+    return texture2D(uTex, vec2((uv.x - 0.5) * scale + 0.5, uv.y)).rgb;
+  }
+  return texture2D(uTex, uv).rgb;
 }
 void main() {
   // 入场时的 5×7 方块揭示；平时 uRev=1 完全显示
@@ -110,9 +138,9 @@ void main() {
   float rev = clamp(uRev, 0., 1.);
   float revealing = 1. - step(.999, rev); // 揭示结束后所有方块都消失
   float covered = step(rev, r) * revealing;
-  vec3 col = texture2D(uTex, vUv).rgb;
+  vec3 col = sampleCardTex(vUv);
   float edgeB = step(rev - .12, r) * (1. - covered) * revealing;
-  vec3 px = texture2D(uTex, (cell + .5) / vec2(5., 7.)).rgb;
+  vec3 px = sampleCardTex((cell + .5) / vec2(5., 7.));
   col = mix(col, px * .8, edgeB * .85);
   col = mix(col, vec3(.043, .043, .058), covered);
   col = mix(vec3(.05), col, uL);
@@ -213,7 +241,8 @@ interface CardState {
   hovT: number;
   focus: number;
   labelH: number;
-  texture: CanvasTexture;
+  texture: Texture;
+  texAspect: number;
 }
 
 function clamp(v: number, lo: number, hi: number): number {
@@ -282,9 +311,16 @@ export function createWebGLStage(options: StageOptions): BandController {
   const cardScene = new Scene();
   let cardCamera = new OrthographicCamera(-1, 1, 1, -1, -10, 10);
   const cardGeometry = new PlaneGeometry(1, 1, 48, 1);
-  const textureCache = new Map<string, CanvasTexture>();
+  const textureCache = new Map<string, { texture: Texture; aspect: number }>();
+  const previewVideo = createPreviewVideoController();
+  let videoTexture: VideoTexture | null = null;
+  let previewCard: CardState | null = null;
+  let previewCaseId: string | null = null;
+  let previewPinned = false;
+  let hoverPreviewTimer = 0;
+  let pendingHoverCard: CardState | null = null;
 
-  function textureFor(record: CaseRecord): CanvasTexture {
+  function textureFor(record: CaseRecord): { texture: Texture; aspect: number } {
     const cached = textureCache.get(record.id);
     if (cached) return cached;
     const poster = getPosterCanvas(record, total);
@@ -294,8 +330,140 @@ export function createWebGLStage(options: StageOptions): BandController {
     texture.magFilter = LinearFilter;
     texture.generateMipmaps = false;
     texture.needsUpdate = true;
-    textureCache.set(record.id, texture);
-    return texture;
+    const entry: { texture: Texture; aspect: number } = { texture, aspect: 0 };
+    textureCache.set(record.id, entry);
+
+    // 若该案例已关联原创 Demo 封面，异步加载封面并无闪烁替换贴图
+    if (record.demo?.posterUrl) {
+      const img = new Image();
+      img.decoding = 'async';
+      img.onload = () => {
+        if (!textureCache.has(record.id)) return;
+        const imgTex = new Texture(img);
+        imgTex.colorSpace = NoColorSpace;
+        imgTex.minFilter = LinearFilter;
+        imgTex.magFilter = LinearFilter;
+        imgTex.generateMipmaps = false;
+        imgTex.needsUpdate = true;
+        const aspect = img.naturalHeight > 0 ? img.naturalWidth / img.naturalHeight : 9 / 16;
+        entry.texture.dispose();
+        entry.texture = imgTex;
+        entry.aspect = aspect;
+        for (const card of cards) {
+          if (records[card.k]?.id === record.id) {
+            card.texture = imgTex;
+            card.texAspect = aspect;
+            if (previewCard !== card) {
+              card.material.uniforms.uTex.value = imgTex;
+              card.material.uniforms.uTexAspect.value = aspect;
+            }
+          }
+        }
+        if (!running) renderCurrent(performance.now());
+      };
+      img.src = record.demo.posterUrl;
+    }
+    return entry;
+  }
+
+  function clearHoverTimer() {
+    window.clearTimeout(hoverPreviewTimer);
+    hoverPreviewTimer = 0;
+    pendingHoverCard = null;
+  }
+
+  function restoreCardTexture(card: CardState) {
+    card.material.uniforms.uTex.value = card.texture;
+    card.material.uniforms.uTexAspect.value = card.texAspect;
+    card.labelEl.classList.remove('is-previewing');
+  }
+
+  function stopPreview() {
+    clearHoverTimer();
+    const hadPreview = previewCaseId !== null || previewCard !== null;
+    if (previewCard) {
+      restoreCardTexture(previewCard);
+      previewCard = null;
+    }
+    if (videoTexture) {
+      videoTexture.dispose();
+      videoTexture = null;
+    }
+    previewCaseId = null;
+    previewPinned = false;
+    previewVideo.stop();
+    if (hadPreview) {
+      callbacks.onPreviewChange?.(null);
+      if (!running) renderCurrent(performance.now());
+    }
+  }
+
+  function startPreviewOnCard(card: CardState, pinned: boolean) {
+    const record = records[card.k];
+    const demo = record?.demo;
+    if (!record || !demo?.videoUrl) return;
+    clearHoverTimer();
+    if (previewCard === card && previewCaseId === record.id) {
+      previewPinned = previewPinned || pinned;
+      return;
+    }
+    stopPreview();
+    previewCard = card;
+    previewCaseId = record.id;
+    previewPinned = pinned;
+    callbacks.onPreviewChange?.(record.id);
+
+    const aspect = demo.height > 0 ? demo.width / demo.height : 9 / 16;
+    previewVideo.start(demo.videoUrl, {
+      onReady: (videoEl) => {
+        if (previewCard !== card || previewCaseId !== record.id) return;
+        const vt = new VideoTexture(videoEl);
+        vt.colorSpace = NoColorSpace;
+        vt.minFilter = LinearFilter;
+        vt.magFilter = LinearFilter;
+        vt.generateMipmaps = false;
+        videoTexture?.dispose();
+        videoTexture = vt;
+        card.material.uniforms.uTex.value = vt;
+        card.material.uniforms.uTexAspect.value = aspect;
+        card.labelEl.classList.add('is-previewing');
+      },
+      onError: () => {
+        if (previewCard === card) stopPreview();
+      },
+    });
+  }
+
+  function findCenterCard(): CardState | null {
+    if (centerK < 0) return null;
+    let best: CardState | null = null;
+    let bestDist = Infinity;
+    for (const card of cards) {
+      if (card.k !== centerK || !card.vis) continue;
+      const dist = Math.abs(card.material.uniforms.uX.value as number);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = card;
+      }
+    }
+    return best ?? cards.find((c) => c.k === centerK) ?? null;
+  }
+
+  function startCenterPreview(pinned = true) {
+    const card = findCenterCard();
+    if (!card) return;
+    startPreviewOnCard(card, pinned);
+  }
+
+  function toggleCenterPreview(): boolean {
+    const record = centerK >= 0 ? records[centerK] : undefined;
+    if (!record?.demo) return false;
+    if (previewCaseId === record.id) {
+      stopPreview();
+      return false;
+    }
+    startCenterPreview(true);
+    return true;
   }
 
   let records: CaseRecord[] = [];
@@ -321,6 +489,7 @@ export function createWebGLStage(options: StageOptions): BandController {
   let drag: { pointerId: number; x: number; startTarget: number; moved: boolean; samples: Array<{ x: number; t: number }>; lastX: number; lastT: number } | null = null;
 
   function clearCards() {
+    stopPreview();
     for (const card of cards) {
       cardScene.remove(card.mesh);
       card.material.dispose();
@@ -350,13 +519,14 @@ export function createWebGLStage(options: StageOptions): BandController {
     for (let i = 0; i < meshTotal; i++) {
       const k = i % n;
       const record = records[k];
-      const texture = textureFor(record);
+      const texEntry = textureFor(record);
       const material = new ShaderMaterial({
         vertexShader: CARD_VERTEX,
         fragmentShader: CARD_FRAGMENT,
         transparent: true,
         uniforms: {
-          uTex: { value: texture },
+          uTex: { value: texEntry.texture },
+          uTexAspect: { value: texEntry.aspect },
           uX: { value: 0 },
           uRes: { value: new Vector2(1, 1) },
           uCW: { value: cardW },
@@ -375,7 +545,8 @@ export function createWebGLStage(options: StageOptions): BandController {
       cardScene.add(mesh);
       const labelEl = document.createElement('span');
       labelEl.className = 'card-label';
-      labelEl.textContent = `${String(record.order).padStart(2, '0')} · ${coverLabel(record)}`;
+      const demoTag = record.demo ? ' · DEMO' : '';
+      labelEl.textContent = `${String(record.order).padStart(2, '0')} · ${coverLabel(record)}${demoTag}`;
       labelsEl.appendChild(labelEl);
       cards.push({
         mesh,
@@ -390,7 +561,8 @@ export function createWebGLStage(options: StageOptions): BandController {
         hovT: 0,
         focus: 0,
         labelH: 0,
-        texture,
+        texture: texEntry.texture,
+        texAspect: texEntry.aspect,
       });
     }
     introStart = performance.now();
@@ -489,6 +661,7 @@ export function createWebGLStage(options: StageOptions): BandController {
       // 忽略：部分环境不支持指针捕获
     }
     hoverCard = null;
+    stopPreview();
     canvas.classList.add('is-dragging');
   }
 
@@ -505,7 +678,9 @@ export function createWebGLStage(options: StageOptions): BandController {
       drag.lastT = now;
       return;
     }
-    hoverPointer = { x: event.clientX, y: event.clientY };
+    if (event.pointerType === 'mouse') {
+      hoverPointer = { x: event.clientX, y: event.clientY };
+    }
   }
 
   function onPointerUp(event: PointerEvent) {
@@ -541,10 +716,13 @@ export function createWebGLStage(options: StageOptions): BandController {
 
   function onPointerLeave() {
     hoverPointer = null;
+    clearHoverTimer();
+    if (!previewPinned) stopPreview();
   }
 
   function onContextLostEvent(event: Event) {
     event.preventDefault();
+    stopPreview();
     stopLoop();
     callbacks.onContextLost?.();
   }
@@ -610,6 +788,25 @@ export function createWebGLStage(options: StageOptions): BandController {
     }
     canvas.style.cursor = drag ? 'grabbing' : hoverCard ? 'pointer' : 'grab';
 
+    // 桌面鼠标悬停自动预览（尊重减少动态偏好，防抖 120ms，移出立刻停止）
+    if (!reduced && !isCoarsePointer() && !drag && active && !previewPinned) {
+      const hoveredDemo = hoverCard && records[hoverCard.k]?.demo ? hoverCard : null;
+      if (hoveredDemo) {
+        if (previewCard !== hoveredDemo && pendingHoverCard !== hoveredDemo) {
+          clearHoverTimer();
+          pendingHoverCard = hoveredDemo;
+          hoverPreviewTimer = window.setTimeout(() => {
+            if (pendingHoverCard === hoveredDemo && active && !reduced && !drag) {
+              startPreviewOnCard(hoveredDemo, false);
+            }
+          }, 120);
+        }
+      } else {
+        clearHoverTimer();
+        if (previewCard && !previewPinned) stopPreview();
+      }
+    }
+
     for (const card of cards) {
       const u = card.material.uniforms;
       const rawX = card.i * pitch - pos;
@@ -660,12 +857,16 @@ export function createWebGLStage(options: StageOptions): BandController {
     if (anyCard && bestCard) {
       if (bestCard.k !== centerK) {
         centerK = bestCard.k;
+        if (previewPinned) stopPreview();
         callbacks.onCenterChange(centerK, records[centerK]);
       }
     } else if (centerK !== -1 && !anyCard) {
       centerK = -1;
     }
 
+    if (videoTexture && previewVideo.element.readyState >= 2) {
+      videoTexture.needsUpdate = true;
+    }
     renderCurrent(now);
   }
 
@@ -695,8 +896,10 @@ export function createWebGLStage(options: StageOptions): BandController {
   }
 
   function onVisibility() {
-    if (document.hidden) stopLoop();
-    else if (active) startLoop();
+    if (document.hidden) {
+      stopPreview();
+      stopLoop();
+    } else if (active) startLoop();
   }
 
   window.addEventListener('resize', resize);
@@ -720,20 +923,30 @@ export function createWebGLStage(options: StageOptions): BandController {
     goTo,
     getCenterIndex,
     openCenter,
+    toggleCenterPreview,
+    startCenterPreview,
+    stopPreview,
+    getPreviewCaseId: () => previewCaseId,
     setReducedMotion(value: boolean) {
       reduced = value;
       if (reduced) {
         pos = target;
         for (const card of cards) card.rev = 1;
+        if (!previewPinned) stopPreview();
       }
     },
     setActive(value: boolean) {
       active = value;
       labelsEl.style.display = active ? '' : 'none';
       if (active) startLoop();
-      else stopLoop();
+      else {
+        stopPreview();
+        stopLoop();
+      }
     },
     dispose() {
+      stopPreview();
+      previewVideo.dispose();
       stopLoop();
       window.removeEventListener('resize', resize);
       window.removeEventListener('wheel', onWheel);
@@ -745,7 +958,7 @@ export function createWebGLStage(options: StageOptions): BandController {
       canvas.removeEventListener('webglcontextlost', onContextLostEvent);
       document.removeEventListener('visibilitychange', onVisibility);
       clearCards();
-      for (const texture of textureCache.values()) texture.dispose();
+      for (const entry of textureCache.values()) entry.texture.dispose();
       textureCache.clear();
       cardGeometry.dispose();
       quadGeometry.dispose();

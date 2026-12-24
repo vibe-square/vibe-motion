@@ -1,8 +1,8 @@
-import type { CaseRecord } from '../data/types.ts';
+import type { CaseRecord, PlayableDemo } from '../data/types.ts';
 import { copyText } from '../lib/clipboard.ts';
 import { escapeHtml, renderInline } from '../lib/inline.ts';
 import { getPosterDataUrl } from '../lib/posters.ts';
-import { resolvePrompt } from '../lib/prompt.ts';
+import { extractVariableNames, resolvePrompt } from '../lib/prompt.ts';
 
 export interface DetailOptions {
   onOpen?(): void;
@@ -132,6 +132,111 @@ function variablesBlock(record: CaseRecord): string {
   return inputs;
 }
 
+function formatSec(sec: number): string {
+  const s = Math.max(0, sec);
+  const mins = Math.floor(s / 60);
+  const rem = Math.floor(s % 60);
+  return `${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+}
+
+function demoStageHtml(record: CaseRecord, demo: PlayableDemo): string {
+  const beatsHtml =
+    demo.beats.length > 0
+      ? `<div class="demo-beats" aria-label="关键节拍快速跳转">
+          <span class="micro-label">节拍回看</span>
+          <div class="demo-beat-list">
+            ${demo.beats
+              .map(
+                (b) =>
+                  `<button type="button" class="demo-beat-btn" data-seek-beat="${b.at}">
+                    <span class="mono">${b.at.toFixed(1)}s</span>
+                    <span>${escapeHtml(b.action)}</span>
+                  </button>`,
+              )
+              .join('')}
+          </div>
+        </div>`
+      : '';
+  const reproducedTag = demo.verification.promptReproduced
+    ? '<span class="verify-pill is-ok">提示词已实拍复现</span>'
+    : '<span class="verify-pill is-muted">提示词未实拍复现</span>';
+  return `
+    <section class="detail-demo-card" aria-label="站内原创视觉演示">
+      <div class="detail-demo-stage">
+        <video
+          id="detail-demo-video"
+          class="detail-demo-video"
+          src="${escapeHtml(demo.videoUrl)}"
+          poster="${escapeHtml(demo.posterUrl)}"
+          controls
+          loop
+          muted
+          playsinline
+          preload="metadata"
+          aria-label="${escapeHtml(record.shortTitle)} 原创视觉演示"
+        ></video>
+      </div>
+      <div class="detail-demo-bar">
+        <div class="detail-demo-controls">
+          <button type="button" class="btn btn-primary btn-sm" id="detail-demo-play" aria-pressed="false">▶ 播放</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="detail-demo-replay">↺ 从头回放</button>
+        </div>
+        <span class="mono detail-demo-time" id="detail-demo-time">00:00 / ${formatSec(demo.duration)}</span>
+      </div>
+      <div class="detail-demo-meta">
+        <span class="micro-label">原创视觉演示 · ${demo.width}×${demo.height} · ${demo.duration}s · 无音轨</span>
+        <div class="verify-pills">
+          ${demo.verification.renderPassed ? '<span class="verify-pill is-ok">渲染已验</span>' : ''}
+          ${demo.verification.variantPassed ? '<span class="verify-pill is-ok">变体已验</span>' : ''}
+          ${reproducedTag}
+        </div>
+      </div>
+      ${beatsHtml}
+    </section>`;
+}
+
+function demoCompanionPromptHtml(demo: PlayableDemo): string {
+  const vars = extractVariableNames(demo.prompt);
+  const inputs = vars
+    .map((name) => {
+      const defVal = demo.defaults[name] ?? '';
+      const altVal = demo.variant[name] ?? '';
+      const desc = altVal && altVal !== defVal ? `默认：${defVal} ｜ 变体：${altVal}` : defVal ? `默认：${defVal}` : '填入你的素材内容';
+      return `
+        <label class="var-field">
+          <span class="var-name"><code>{{${escapeHtml(name)}}}</code></span>
+          <span class="var-desc">${escapeHtml(desc)}</span>
+          <input type="text" data-demo-var="${escapeHtml(name)}" name="demo-var-${escapeHtml(name)}" placeholder="${escapeHtml(defVal ? `如：${defVal}` : '填入内容')}" autocomplete="off" spellcheck="false" />
+        </label>`;
+    })
+    .join('');
+
+  return `
+    <div class="demo-prompt-box" aria-label="本 Demo 对应提示词">
+      <div class="demo-prompt-head">
+        <h4>本 Demo 对应提示词</h4>
+        <span class="range-pill">提示词来历：${escapeHtml(demo.promptOrigin)}</span>
+      </div>
+      <p class="section-intro">以下变量对应左侧可播放原创视觉演示；点击可一键填入默认或变体示例，也可替换为自己的素材文案后复制。</p>
+      <div class="vars" role="group" aria-label="Demo 提示词变量">
+        ${inputs}
+      </div>
+      <div class="prompt-actions">
+        <button type="button" class="btn btn-primary" id="copy-demo-prompt">复制 Demo 提示词</button>
+        <button type="button" class="btn btn-ghost" id="demo-fill-defaults">填入默认示例</button>
+        <button type="button" class="btn btn-ghost" id="demo-fill-variant">填入变体示例</button>
+        <button type="button" class="btn btn-ghost" id="demo-reset-vars">清空</button>
+        <span class="var-progress" id="demo-var-progress"></span>
+      </div>
+      <p class="copy-feedback" id="demo-copy-feedback" role="status" aria-live="polite"></p>
+      <div class="manual-copy" id="demo-manual-copy" hidden>
+        <p>自动复制失败，文本已全选，请按 <kbd>⌘C</kbd> / <kbd>Ctrl+C</kbd> 手动复制：</p>
+        <textarea id="demo-manual-copy-area" readonly rows="5" aria-label="可手动复制的 Demo 提示词"></textarea>
+      </div>
+      <pre class="prompt-preview" id="demo-prompt-preview" tabindex="0" aria-label="替换变量后的 Demo 提示词"></pre>
+    </div>`;
+}
+
 function renderDetailHtml(record: CaseRecord, total: number): string {
   const poster = getPosterDataUrl(record, total);
   const posterHtml = poster
@@ -140,7 +245,15 @@ function renderDetailHtml(record: CaseRecord, total: number): string {
   const sourceRange =
     record.source.kind === 'external' && record.source.timeRange
       ? `<span class="range-pill">原片 <span class="mono">${escapeHtml(record.source.timeRange)}</span></span>`
-      : `<span class="range-pill range-pill-text">文字示意 · 无原片时间</span>`;
+      : record.demo
+        ? `<span class="range-pill">原创演示 <span class="mono">00:00–${formatSec(record.demo.duration)}</span></span>`
+        : `<span class="range-pill range-pill-text">文字示意 · 无原片时间</span>`;
+  const demo = record.demo;
+  const hasUnifiedDemoPrompt = Boolean(demo && demo.prompt.trim() === record.promptTemplate.trim());
+  const hasSeparateDemoPrompt = Boolean(demo && demo.prompt.trim() !== record.promptTemplate.trim());
+  const mediaBlock = demo
+    ? demoStageHtml(record, demo)
+    : `<figure class="detail-poster">${posterHtml}</figure>`;
 
   return `
     <div class="detail-backdrop" data-close></div>
@@ -157,15 +270,13 @@ function renderDetailHtml(record: CaseRecord, total: number): string {
       </header>
 
       <div class="detail-grid">
-        <aside class="detail-left" aria-label="海报与来源">
-          <figure class="detail-poster">
-            ${posterHtml}
-          </figure>
+        <aside class="detail-left" aria-label="演示、海报与来源">
+          ${mediaBlock}
           ${sourceCard(record)}
         </aside>
 
         <main class="detail-main">
-          <p class="kicker">${escapeHtml(record.order <= 9 ? `剪法 ${String(record.order).padStart(2, '0')}` : '剪法')} · ${escapeHtml(record.status)}</p>
+          <p class="kicker">${escapeHtml(record.order <= 9 ? `剪法 ${String(record.order).padStart(2, '0')}` : '剪法')} · ${escapeHtml(record.status)}${demo ? ' · 含原创 Demo' : ''}</p>
           <h2 class="detail-title" id="detail-title">${escapeHtml(record.title)}</h2>
 
           <section class="detail-section detail-effect" aria-labelledby="sec-effect">
@@ -208,13 +319,14 @@ function renderDetailHtml(record: CaseRecord, total: number): string {
           </section>
 
           <section class="detail-section" aria-labelledby="sec-prompt">
-            <h3 id="sec-prompt"><span class="sec-num">05</span>可替换提示词</h3>
+            <h3 id="sec-prompt"><span class="sec-num">05</span>可替换提示词${hasUnifiedDemoPrompt && demo ? ` <span class="range-pill">提示词来历：${escapeHtml(demo.promptOrigin)}</span>` : ''}</h3>
             ${record.promptIntro ? `<p class="section-intro">${renderInline(record.promptIntro)}</p>` : ''}
             <div class="vars" role="group" aria-label="提示词变量">
               ${variablesBlock(record)}
             </div>
             <div class="prompt-actions">
               <button type="button" class="btn btn-primary" id="copy-prompt">复制提示词</button>
+              ${hasUnifiedDemoPrompt ? '<button type="button" class="btn btn-ghost" id="fill-demo-defaults">填入默认示例</button><button type="button" class="btn btn-ghost" id="fill-demo-variant">填入变体示例</button>' : ''}
               <button type="button" class="btn btn-ghost" id="reset-vars">清空变量</button>
               <span class="var-progress" id="var-progress"></span>
             </div>
@@ -224,6 +336,7 @@ function renderDetailHtml(record: CaseRecord, total: number): string {
               <textarea id="manual-copy-area" readonly rows="6" aria-label="可手动复制的提示词"></textarea>
             </div>
             <pre class="prompt-preview" id="prompt-preview" tabindex="0" aria-label="替换变量后的提示词"></pre>
+            ${hasSeparateDemoPrompt && demo ? demoCompanionPromptHtml(demo) : ''}
           </section>
 
           <section class="detail-section" aria-labelledby="sec-review">
@@ -250,6 +363,8 @@ export function createDetail(root: HTMLElement, options: DetailOptions): DetailC
   let lastFocus: HTMLElement | null = null;
   let feedbackTimer = 0;
   let buttonTimer = 0;
+  let demoFeedbackTimer = 0;
+  let demoButtonTimer = 0;
 
   const shell = () => root.querySelector<HTMLElement>('.detail-shell');
   const preview = () => root.querySelector<HTMLPreElement>('#prompt-preview');
@@ -258,6 +373,134 @@ export function createDetail(root: HTMLElement, options: DetailOptions): DetailC
   const copyButton = () => root.querySelector<HTMLButtonElement>('#copy-prompt');
   const manualBox = () => root.querySelector<HTMLElement>('#manual-copy');
   const manualArea = () => root.querySelector<HTMLTextAreaElement>('#manual-copy-area');
+
+  const demoVideo = () => root.querySelector<HTMLVideoElement>('#detail-demo-video');
+  const demoPlayBtn = () => root.querySelector<HTMLButtonElement>('#detail-demo-play');
+  const demoTimeEl = () => root.querySelector<HTMLElement>('#detail-demo-time');
+  const demoPreview = () => root.querySelector<HTMLPreElement>('#demo-prompt-preview');
+  const demoFeedback = () => root.querySelector<HTMLElement>('#demo-copy-feedback');
+  const demoProgress = () => root.querySelector<HTMLElement>('#demo-var-progress');
+  const demoCopyButton = () => root.querySelector<HTMLButtonElement>('#copy-demo-prompt');
+  const demoManualBox = () => root.querySelector<HTMLElement>('#demo-manual-copy');
+  const demoManualArea = () => root.querySelector<HTMLTextAreaElement>('#demo-manual-copy-area');
+
+  function syncDemoControls() {
+    const v = demoVideo();
+    if (!v || !record?.demo) return;
+    const playing = !v.paused && !v.ended;
+    const btn = demoPlayBtn();
+    if (btn) {
+      btn.setAttribute('aria-pressed', String(playing));
+      btn.textContent = playing ? '⏸ 暂停' : '▶ 播放';
+    }
+    const timeEl = demoTimeEl();
+    if (timeEl) {
+      const dur = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : record.demo.duration;
+      timeEl.textContent = `${formatSec(v.currentTime)} / ${formatSec(dur)}`;
+    }
+  }
+
+  function bindDemoVideoEvents() {
+    const v = demoVideo();
+    if (!v) return;
+    v.addEventListener('play', syncDemoControls);
+    v.addEventListener('pause', syncDemoControls);
+    v.addEventListener('ended', syncDemoControls);
+    v.addEventListener('timeupdate', syncDemoControls);
+    v.addEventListener('loadedmetadata', syncDemoControls);
+    syncDemoControls();
+  }
+
+  function collectDemoValues(): Record<string, string> {
+    const values: Record<string, string> = {};
+    root.querySelectorAll<HTMLInputElement>('input[data-demo-var]').forEach((input) => {
+      values[input.dataset.demoVar ?? ''] = input.value;
+    });
+    return values;
+  }
+
+  function updateDemoPreview() {
+    const demo = record?.demo;
+    const pre = demoPreview();
+    if (!demo || !pre) return;
+    const vars = extractVariableNames(demo.prompt);
+    const values = collectDemoValues();
+    const resolved = resolvePrompt(demo.prompt, values);
+    pre.textContent = resolved.text;
+    const filled = vars.filter((name) => (values[name] ?? '').trim().length > 0).length;
+    const progressEl = demoProgress();
+    if (progressEl) {
+      progressEl.textContent = vars.length ? `已填写 ${filled} / ${vars.length} 个变量` : '这条提示词没有变量';
+    }
+    const box = demoManualBox();
+    if (box) box.hidden = true;
+    const fb = demoFeedback();
+    if (fb && fb.dataset.kind !== 'ok-pinned') {
+      fb.textContent = '';
+      fb.className = 'copy-feedback';
+    }
+  }
+
+  function fillVars(selector: string, attr: 'var' | 'demoVar', map: Record<string, string>, updateFn: () => void) {
+    root.querySelectorAll<HTMLInputElement>(selector).forEach((input) => {
+      const key = input.dataset[attr] ?? '';
+      if (key in map) input.value = map[key];
+    });
+    updateFn();
+  }
+
+  async function handleDemoCopy() {
+    const demo = record?.demo;
+    if (!demo) return;
+    const resolved = resolvePrompt(demo.prompt, collectDemoValues());
+    const result = await copyText(resolved.text);
+    const button = demoCopyButton();
+    const fb = demoFeedback();
+    if (result.ok) {
+      const remainingNote = resolved.remaining.length
+        ? `（还有 ${resolved.remaining.length} 个变量未替换，已保留占位）`
+        : '（变量已全部替换）';
+      if (fb) {
+        window.clearTimeout(demoFeedbackTimer);
+        fb.textContent = `已复制 Demo 提示词 ${remainingNote}`;
+        fb.className = 'copy-feedback is-ok';
+        fb.dataset.kind = 'ok-pinned';
+        demoFeedbackTimer = window.setTimeout(() => {
+          fb.textContent = '';
+          fb.className = 'copy-feedback';
+          delete fb.dataset.kind;
+        }, 4000);
+      }
+      if (button) {
+        const original = button.dataset.label ?? '复制 Demo 提示词';
+        button.dataset.label = original;
+        button.textContent = '已复制 ✓';
+        button.classList.add('is-copied');
+        window.clearTimeout(demoButtonTimer);
+        demoButtonTimer = window.setTimeout(() => {
+          button.textContent = original;
+          button.classList.remove('is-copied');
+        }, 1800);
+      }
+      const box = demoManualBox();
+      if (box) box.hidden = true;
+    } else {
+      if (fb) {
+        fb.textContent = '自动复制失败，已为你全选 Demo 提示词，请按 ⌘C（Mac）或 Ctrl+C 手动复制。';
+        fb.className = 'copy-feedback is-error';
+      }
+      const box = demoManualBox();
+      const area = demoManualArea();
+      if (box && area) {
+        box.hidden = false;
+        area.value = resolved.text;
+        area.focus();
+        area.select();
+        area.setSelectionRange(0, area.value.length);
+        box.scrollIntoView({ block: 'nearest' });
+      }
+    }
+  }
 
   function collectValues(): Record<string, string> {
     const values: Record<string, string> = {};
@@ -368,6 +611,8 @@ export function createDetail(root: HTMLElement, options: DetailOptions): DetailC
     const target = event.target as HTMLElement | null;
     if (target instanceof HTMLInputElement && target.dataset.var !== undefined) {
       updatePreview();
+    } else if (target instanceof HTMLInputElement && target.dataset.demoVar !== undefined) {
+      updateDemoPreview();
     }
   }
 
@@ -378,12 +623,66 @@ export function createDetail(root: HTMLElement, options: DetailOptions): DetailC
       close();
       return;
     }
+    if (target.closest('#detail-demo-play')) {
+      const v = demoVideo();
+      if (!v) return;
+      if (v.paused || v.ended) void v.play().catch(() => {});
+      else v.pause();
+      return;
+    }
+    if (target.closest('#detail-demo-replay')) {
+      const v = demoVideo();
+      if (!v) return;
+      v.currentTime = 0;
+      void v.play().catch(() => {});
+      return;
+    }
+    const beatBtn = target.closest<HTMLButtonElement>('[data-seek-beat]');
+    if (beatBtn) {
+      const v = demoVideo();
+      const at = Number(beatBtn.dataset.seekBeat ?? 0);
+      if (v && Number.isFinite(at)) {
+        v.currentTime = at;
+        void v.play().catch(() => {});
+        syncDemoControls();
+      }
+      return;
+    }
     if (target.closest('#copy-prompt')) {
       void handleCopy();
       return;
     }
+    if (target.closest('#fill-demo-defaults') && record?.demo) {
+      fillVars('input[data-var]', 'var', record.demo.defaults, updatePreview);
+      showFeedback('ok', '已填入 Demo 默认示例变量。');
+      return;
+    }
+    if (target.closest('#fill-demo-variant') && record?.demo) {
+      fillVars('input[data-var]', 'var', record.demo.variant, updatePreview);
+      showFeedback('ok', '已填入 Demo 变体示例变量。');
+      return;
+    }
     if (target.closest('#reset-vars')) {
       handleReset();
+      return;
+    }
+    if (target.closest('#copy-demo-prompt')) {
+      void handleDemoCopy();
+      return;
+    }
+    if (target.closest('#demo-fill-defaults') && record?.demo) {
+      fillVars('input[data-demo-var]', 'demoVar', record.demo.defaults, updateDemoPreview);
+      return;
+    }
+    if (target.closest('#demo-fill-variant') && record?.demo) {
+      fillVars('input[data-demo-var]', 'demoVar', record.demo.variant, updateDemoPreview);
+      return;
+    }
+    if (target.closest('#demo-reset-vars')) {
+      root.querySelectorAll<HTMLInputElement>('input[data-demo-var]').forEach((input) => {
+        input.value = '';
+      });
+      updateDemoPreview();
     }
   }
 
@@ -435,6 +734,8 @@ export function createDetail(root: HTMLElement, options: DetailOptions): DetailC
     document.body.classList.add('detail-open');
     options.onOpen?.();
     updatePreview();
+    updateDemoPreview();
+    bindDemoVideoEvents();
     const closeBtn = root.querySelector<HTMLButtonElement>('#detail-close');
     closeBtn?.focus({ preventScroll: true });
     const s = shell();
@@ -444,10 +745,18 @@ export function createDetail(root: HTMLElement, options: DetailOptions): DetailC
   function closeTimers() {
     window.clearTimeout(feedbackTimer);
     window.clearTimeout(buttonTimer);
+    window.clearTimeout(demoFeedbackTimer);
+    window.clearTimeout(demoButtonTimer);
   }
 
   function close() {
     if (!openState) return;
+    const v = demoVideo();
+    if (v) {
+      v.pause();
+      v.removeAttribute('src');
+      v.load();
+    }
     closeTimers();
     openState = false;
     root.classList.remove('is-open');
