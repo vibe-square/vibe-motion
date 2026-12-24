@@ -331,26 +331,35 @@ function drawPhraseStage(ctx, t, theme, idx) {
   });
   ctx.restore();
 
-  // 后半句：逐词升起入场；第 2 拍（重音拍）把色块压到重音词背后
+  // 后半句：逐词升起入场；第 2 拍（重音拍）把色块压到重音词背后，与前字留出明确间距
   const baseSize = 112;
-  const maxW = 600;
-  const gap = 4;
+  const maxW = 588;
+  const gap = 6;
+  const keyPadX = 14;
+  const keyOuterGap = 16;
   const parts = [
     { txt: ph.pre, key: false },
     { txt: ph.key, key: true },
     { txt: ph.post, key: false },
   ].filter((p) => p.txt);
-  // 计算统一字号
+  const extraForKey = (i) => {
+    const p = parts[i];
+    if (!p.key) return 0;
+    const leftExtra = i > 0 ? keyOuterGap + keyPadX : keyPadX;
+    const rightExtra = i < parts.length - 1 ? keyPadX + keyOuterGap : keyPadX;
+    return leftExtra + rightExtra;
+  };
+  // 计算统一字号（把高亮底块的左右内边距与前字间距一并计入宽度，避免压字或越界）
   let natural = 0;
-  for (const p of parts) natural += measure(ctx, p.txt, baseSize, 800) + gap;
-  const size = natural > maxW ? Math.max(44, (baseSize * maxW) / natural - 0.5) : baseSize;
+  for (let i = 0; i < parts.length; i++) {
+    natural += measure(ctx, parts[i].txt, baseSize, 800) + extraForKey(i) + (i < parts.length - 1 ? gap : 0);
+  }
+  const size = natural > maxW ? Math.max(44, (baseSize * (maxW - 44)) / Math.max(1, natural - 44) - 0.5) : baseSize;
   const widths = parts.map((p) => measure(ctx, p.txt, size, 800));
-  const total = widths.reduce((a, b) => a + b, 0) + gap * Math.max(0, parts.length - 1);
   const startX = 64;
   const baseY = 858;
 
   const hitLocal = local - B;
-  const hitP = ramp(local, B, 0.24, ease.outBack);
   const hitCubic = ramp(local, B, 0.22, ease.outCubic);
 
   ctx.save();
@@ -359,47 +368,46 @@ function drawPhraseStage(ctx, t, theme, idx) {
   ctx.translate(-360, -baseY);
 
   let cursor = startX;
-  let keyDrawn = false;
+  let keyCenterX = startX;
   for (let i = 0; i < parts.length; i++) {
     const part = parts[i];
     const w = widths[i];
     const enter = ramp(local, 0.05 + i * 0.045, 0.28, ease.outCubic);
     const dy = (1 - enter) * 74;
+    const drawX = part.key ? cursor + (i > 0 ? keyOuterGap + keyPadX : keyPadX) : cursor;
+    if (part.key) keyCenterX = drawX + w / 2;
+
     ctx.save();
     ctx.globalAlpha = 1;
     ctx.translate(0, dy);
     if (part.key && hitLocal >= 0) {
-      // 重音色块：从左向右压满
-      const padX = 12;
-      const bh = size * 1.08;
-      const bw = (w + padX * 2) * hitCubic;
-      fillRoundRect(ctx, cursor - padX, baseY - bh * 0.52, bw, bh, 16, accent);
-      // 重音闪动小线
+      // 重音色块：从左向右压满，左缘与前字留出 keyOuterGap 净空
+      const bh = size * 1.1;
+      const bw = (w + keyPadX * 2) * hitCubic;
+      fillRoundRect(ctx, drawX - keyPadX, baseY - bh * 0.52, bw, bh, 16, accent);
       if (hitLocal < 0.24) {
         const q = hitLocal / 0.24;
-        spark(ctx, cursor + w + 26, baseY - bh * 0.5, 26 * (1 - q * 0.4), accent, 4, 0.3, 0.28);
+        spark(ctx, drawX + w + keyPadX + 18, baseY - bh * 0.5, 24 * (1 - q * 0.4), accent, 4, 0.3, 0.28);
       }
     }
-    // 文本（重音词在色块出现后转为墨色）
     const isKey = part.key && hitLocal >= 0;
     if (isKey) {
-      text(ctx, part.txt, cursor, baseY + 3, {
+      text(ctx, part.txt, drawX, baseY + 3, {
         size,
         weight: 800,
         color: CREAM,
         baseline: 'middle',
         alpha: 1 - clamp(hitCubic * 1.2),
       });
-      text(ctx, part.txt, cursor - hitCubic * 3, baseY + 3, {
-        size: size * (1 + 0.03 * hitCubic),
+      text(ctx, part.txt, drawX, baseY + 3, {
+        size,
         weight: 800,
         color: INK,
         baseline: 'middle',
         alpha: clamp(hitCubic * 1.5),
       });
-      keyDrawn = true;
     } else {
-      text(ctx, part.txt, cursor, baseY + 3, {
+      text(ctx, part.txt, drawX, baseY + 3, {
         size,
         weight: 800,
         color: CREAM,
@@ -407,28 +415,29 @@ function drawPhraseStage(ctx, t, theme, idx) {
       });
     }
     ctx.restore();
-    cursor += w + gap;
+    cursor = drawX + w + (part.key ? keyPadX + (i < parts.length - 1 ? keyOuterGap : 0) : 0) + gap;
   }
   ctx.restore();
 
-  // 句子下方细线与拍点说明
+  // 句子下方细线与拍点说明（为右下角 01/03 留足水平净空，绝不贴边或撞字）
   const ruleEnter = ramp(local, 0.12, 0.32, ease.outCubic);
   ctx.save();
   ctx.globalAlpha = ruleEnter * 0.94;
   line(ctx, 64, 958, 64 + 590 * ruleEnter, 958, 'rgba(243,237,224,0.25)', 2);
-  // 重音词标记：只在有重音词时出现
   if (ph.key) {
-    let keyX = startX;
-    for (let i = 0; i < parts.length; i++) {
-      if (parts[i].key) break;
-      keyX += widths[i] + gap;
-    }
-    const kw = widths[parts.findIndex((p) => p.key)] || 0;
     const markerP = ramp(local, B, 0.2, ease.outCubic);
+    const labelText = `重音拍 · ${ph.key}`;
+    const labelW = measure(ctx, labelText, 21, 700, FONT_SANS);
+    const dotX = clamp(keyCenterX, 76, 636);
+    // 右侧 01/03 占约 570..654，把重音标签右缘限制在 540 以内，留出 >=30px 安全间距
+    const labelCx = clamp(dotX, 64 + labelW / 2, 540 - labelW / 2);
     ctx.globalAlpha = markerP;
-    fillCircle(ctx, keyX + kw / 2, 988, 6 * markerP, accent);
-    text(ctx, `重音拍 · ${ph.key}`, keyX + kw / 2, 1024, {
-      size: 22,
+    fillCircle(ctx, dotX, 988, 6 * markerP, accent);
+    if (Math.abs(dotX - labelCx) > 12) {
+      line(ctx, dotX, 994, labelCx, 1008, hexAlpha(accent, 0.45), 2);
+    }
+    text(ctx, labelText, labelCx, 1024, {
+      size: 21,
       weight: 700,
       fontFamily: FONT_SANS,
       family: FONT_SANS,
@@ -441,7 +450,7 @@ function drawPhraseStage(ctx, t, theme, idx) {
     size: 19,
     weight: 700,
     family: FONT_MONO,
-    color: 'rgba(243,237,224,0.4)',
+    color: 'rgba(243,237,224,0.45)',
     align: 'right',
     baseline: 'middle',
   });
@@ -504,17 +513,30 @@ function drawPoster(ctx, t, theme) {
       baseline: 'middle',
     });
 
-    // 一行文本：主字 + 后半句（重音词压色块）
+    // 一行文本：主字 + 后半句（重音词压色块，底块左缘与前字留出明确净空）
     const parts = [
       { txt: `${ph.head}，`, key: false },
       { txt: ph.pre, key: false },
       { txt: ph.key, key: true },
       { txt: ph.post, key: false },
     ].filter((p) => p.txt);
-    const gap = 2;
-    let natural = 0;
-    for (const p of parts) natural += measure(ctx, p.txt, rowSize, 800) + gap;
-    const size = natural > maxW ? Math.max(38, (rowSize * maxW) / natural - 0.5) : rowSize;
+    const gap = 3;
+    const keyPadX = 11;
+    const keyOuterGap = 14;
+    const extraWidth = (idxPart) => {
+      if (!parts[idxPart].key) return 0;
+      const left = idxPart > 0 ? keyOuterGap + keyPadX : keyPadX;
+      const right = idxPart < parts.length - 1 ? keyPadX + keyOuterGap : keyPadX;
+      return left + right;
+    };
+    let textNatural = 0;
+    let fixedExtras = 0;
+    for (let k = 0; k < parts.length; k++) {
+      textNatural += measure(ctx, parts[k].txt, rowSize, 800);
+      fixedExtras += extraWidth(k) + (k < parts.length - 1 ? gap : 0);
+    }
+    const availForText = Math.max(120, maxW - fixedExtras);
+    const size = textNatural > availForText ? Math.max(36, (rowSize * availForText) / textNatural - 0.5) : rowSize;
     const widths = parts.map((p) => measure(ctx, p.txt, size, 800));
     let cursor = 122;
     // 每行入场后再压色块，错开一点点
@@ -523,21 +545,23 @@ function drawPoster(ctx, t, theme) {
       const part = parts[k];
       const w = widths[k];
       if (part.key) {
-        fillRoundRect(ctx, cursor - 8, cy - size * 0.62, (w + 16) * hit, size * 1.24, 14, acc);
-        text(ctx, part.txt, cursor, cy + 3, {
+        const textX = cursor + (k > 0 ? keyOuterGap + keyPadX : keyPadX);
+        fillRoundRect(ctx, textX - keyPadX, cy - size * 0.62, (w + keyPadX * 2) * hit, size * 1.24, 14, acc);
+        text(ctx, part.txt, textX, cy + 3, {
           size,
           weight: 800,
           color: CREAM,
           baseline: 'middle',
           alpha: 1 - clamp(hit * 1.3),
         });
-        text(ctx, part.txt, cursor - hit * 2, cy + 3, {
+        text(ctx, part.txt, textX, cy + 3, {
           size,
           weight: 800,
           color: INK,
           baseline: 'middle',
           alpha: clamp(hit * 1.6),
         });
+        cursor = textX + w + keyPadX + (k < parts.length - 1 ? keyOuterGap : 0) + gap;
       } else {
         text(ctx, part.txt, cursor, cy + 3, {
           size,
@@ -545,8 +569,8 @@ function drawPoster(ctx, t, theme) {
           color: k === 0 ? acc : CREAM,
           baseline: 'middle',
         });
+        cursor += w + gap;
       }
-      cursor += w + gap;
     }
     // 行底细线
     ctx.globalAlpha = appear * 0.5;

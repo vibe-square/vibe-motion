@@ -88,8 +88,9 @@ function makeTheme(params) {
 
 function buildKeys(theme) {
   const [r1, r2, r3] = theme.rects;
+  // 全景状态留出顶部 HUD 独立空间（y=0..92）与底部收尾说明空间，避免标签压住看板标题或贴边
   const overview = {
-    fx: 360, fy: 640, sx: 360, sy: 640, scale: 1, dim: 0,
+    fx: 360, fy: 640, sx: 360, sy: 668, scale: 0.9, dim: 0,
     hole: { cx: 360, cy: 640, w: 2000, h: 2400 },
   };
   const k1 = { fx: r1.cx, fy: r1.cy, sx: r1.s.x, sy: r1.s.y, scale: r1.scale, dim: 1, hole: { cx: r1.cx, cy: r1.cy, w: r1.w, h: r1.h } };
@@ -454,6 +455,8 @@ function drawCodePanel(ctx, t) {
       family: FONT_MONO,
       color: i === 0 ? '#FFD7CE' : 'rgba(238,242,247,0.55)',
       baseline: 'middle',
+      maxWidth: 186,
+      minSize: 10.5,
     });
   });
 
@@ -657,35 +660,56 @@ function drawOverlay(ctx, t, theme, cam) {
     }
   }
 
-  // 4) 顶部提示条
+  // 4) 顶部独立 HUD 条（与下方看板留出清晰分区，避免压住看板标题与右上角信息）
   ctx.save();
+  // 推近期间给顶栏加一层轻遮罩底带，避免焦外放大文字穿过顶栏
+  const hudScrim = Math.max(0.92, cam.dim * 0.96);
+  ctx.fillStyle = linearGradient(ctx, 0, 0, 0, 94, [
+    [0, `rgba(9,13,20,${hudScrim})`],
+    [0.78, `rgba(9,13,20,${hudScrim * 0.88})`],
+    [1, 'rgba(9,13,20,0)'],
+  ]);
+  ctx.fillRect(0, 0, 720, 94);
   const topLabel = (() => {
-    if (t < 0.85) return { bg: 'rgba(11,16,23,0.78)', fg: '#F4EFE3', text: '信息很多，先看哪里？' };
+    if (t < 0.85) return { bg: 'rgba(22,30,42,0.92)', fg: '#F4EFE3', text: '信息很多，先看哪里？' };
     if (t < 4.35) {
       const n = idx >= 0 ? idx + 1 : 1;
       return { bg: P.accent, fg: '#0B1017', text: `局部聚焦 · 0${n}/03 · 其余压暗` };
     }
-    return { bg: 'rgba(11,16,23,0.85)', fg: P.accent, text: '回到全图 · 三个重点归位' };
+    return { bg: 'rgba(22,30,42,0.94)', fg: P.accent, text: '回到全图 · 三个重点归位' };
   })();
-  pill(ctx, topLabel.text, 34, 58, {
-    size: 20,
+  pill(ctx, topLabel.text, 34, 48, {
+    size: 19,
     family: FONT_SANS,
     weight: 800,
     bg: topLabel.bg,
     fg: topLabel.fg,
-    padX: 17,
-    padY: 10,
+    padX: 16,
+    padY: 9,
   });
-  if (t >= 0.85 && t < 4.6) {
-    // 右侧压暗比例示意
-    ctx.globalAlpha = 0.8;
-    text(ctx, 'DIM 78%', 686, 59, {
+  if (cam.dim > 0.08) {
+    // 推近聚焦时右上角显示压暗比例，并随遮罩同步淡出
+    ctx.globalAlpha = 0.85 * cam.dim;
+    text(ctx, 'DIM 78%', 686, 49, {
       size: 17,
       weight: 700,
       family: FONT_MONO,
-      color: 'rgba(244,239,227,0.6)',
+      color: 'rgba(244,239,227,0.68)',
       align: 'right',
       baseline: 'middle',
+    });
+  } else {
+    // 全景态右上角安静标注当前画面主题，与下方看板“本周·实时 / PR #128”分处不同行
+    ctx.globalAlpha = 0.72 * (1 - cam.dim / 0.08);
+    text(ctx, theme.screenName, 686, 49, {
+      size: 16,
+      weight: 600,
+      family: FONT_SANS,
+      color: 'rgba(244,239,227,0.62)',
+      align: 'right',
+      baseline: 'middle',
+      maxWidth: 230,
+      minSize: 13,
     });
   }
   ctx.restore();
@@ -741,20 +765,20 @@ function drawOverlay(ctx, t, theme, cam) {
       ctx.restore();
     }
 
-    // 底部收尾说明
+    // 底部收尾说明（避开底部边界，居中停稳）
     const cap = ramp(t, 5.0, 0.3, ease.outCubic);
     if (cap > 0.01) {
       ctx.save();
       ctx.globalAlpha = cap;
-      fillRoundRect(ctx, 44, 1186, 632, 72, 22, 'rgba(11,16,23,0.9)');
-      strokeRoundRect(ctx, 44, 1186, 632, 72, 22, hexAlpha(P.accent, 0.3), 1.5);
-      text(ctx, '按顺序只亮一处，其余退后；回看时三个重点仍在原位', 360, 1223, {
-        size: 23,
+      fillRoundRect(ctx, 40, 1194, 640, 64, 20, 'rgba(11,16,23,0.94)');
+      strokeRoundRect(ctx, 40, 1194, 640, 64, 20, hexAlpha(P.accent, 0.35), 1.5);
+      text(ctx, '按顺序只亮一处，其余退后；回看时三个重点仍在原位', 360, 1227, {
+        size: 22,
         weight: 700,
         color: '#F4EFE3',
         align: 'center',
         baseline: 'middle',
-        maxWidth: 592,
+        maxWidth: 600,
         minSize: 16,
       });
       ctx.restore();
@@ -778,13 +802,14 @@ export function draw(ctx, t, width, height, params) {
   ctx.rect(0, 0, 720, 1280);
   ctx.clip();
 
-  // 底板：随镜头平移缩放
+  // 底板：随镜头平移缩放（全景态加轻边框区分看板外沿与画布边界）
   ctx.save();
   ctx.translate(cam.sx, cam.sy);
   ctx.scale(cam.scale, cam.scale);
   ctx.translate(-cam.fx, -cam.fy);
   if (theme.code) drawCodePanel(ctx, time);
   else drawDashboard(ctx, time);
+  strokeRoundRect(ctx, 8, 8, 704, 1244, 28, 'rgba(242,239,230,0.12)', 1.5);
   ctx.restore();
 
   drawOverlay(ctx, time, theme, cam);
