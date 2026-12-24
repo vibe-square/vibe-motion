@@ -1,0 +1,23 @@
+{
+  "name": "vibe-motion-inspiration-dashboard",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "vibe-motion 剪辑灵感库：按剪辑问题和预期效果查找剪法的中文门户。",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "check": "tsc --noEmit",
+    "test": "node --test tests/*.test.ts"
+  },
+  "dependencies": {
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/three": "^0.188.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  }
+}

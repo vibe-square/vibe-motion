@@ -1,0 +1,88 @@
+export type CaseStatus = '示意' | '参考' | '已复现';
+
+/** 库内贡献者标识。与「原片作者」分开：前者整理或补充库里的记录，后者是原片出处。 */
+export interface CaseContributor {
+  /** 稳定贡献者标识，后续多用户时用于关联；当前记录可省略。 */
+  id?: string;
+  name: string;
+  /** 可选署名角色，如“整理”“提示词”“复现演示”。 */
+  role?: string;
+}
+
+/** 复现演示：挂在同一内容 ID 下，可与提示词来自不同贡献者。 */
+export interface CaseDemo {
+  label: string;
+  url?: string;
+  contributor?: CaseContributor;
+  note?: string;
+}
+
+export interface PromptVariable {
+  /** 变量名，不含花括号，如：短语一 */
+  name: string;
+  description: string;
+  /** 从说明里提取的示例值，如：换风格 */
+  example?: string;
+}
+
+export interface TimelineRow {
+  /** 成片时间 */
+  time: string;
+  /** 取自原素材 */
+  source: string;
+  /** 画面与声音 */
+  action: string;
+}
+
+export interface CaseSource {
+  kind: 'external' | 'text';
+  /** 原片标题（不含括号内的时间段） */
+  title?: string;
+  /** 原片链接，带准确时间点参数 */
+  url?: string;
+  /** 原片展示时间段，如 00:16–00:23 */
+  timeRange?: string;
+  /** 原片作者或发布频道名 */
+  author?: string;
+  /** 原片出处的完整署名说明 */
+  authorNote?: string;
+  /** 文字示意时的说明，或外部出处的补充说明 */
+  note: string;
+}
+
+export interface CaseRecord {
+  /** 稳定内容 ID：examples/ 下的文件名（不含 .md），标题改动也不变。 */
+  id: string;
+  /** 在 README 索引中的顺序，从 1 开始。 */
+  order: number;
+  title: string;
+  /** 标题冒号前的剪法短名；没有冒号时取去掉问号后的标题。 */
+  shortTitle: string;
+  /** 标题冒号后的具体问题；没有冒号时为空。 */
+  problem: string;
+  expectedEffect: string;
+  technique: string;
+  status: CaseStatus;
+  source: CaseSource;
+  displayScope: string;
+  materials: string;
+  before: { label: string; text: string };
+  after: { label: string; text: string };
+  timelineIntro: string;
+  timeline: TimelineRow[];
+  promptIntro: string;
+  promptTemplate: string;
+  variables: PromptVariable[];
+  review: string;
+  testRecord: string;
+  /** 可选的库内贡献者；当前 Markdown 未填写时为空数组，界面不占位。 */
+  contributors: CaseContributor[];
+  /** 可选的复现演示；当前 Markdown 未填写时为空数组，界面不占位。 */
+  demos: CaseDemo[];
+}
+
+/** 数据读取边界：界面只依赖这个接口，后续换静态 JSON 或接口时不必改页面。 */
+export interface CaseRepository {
+  list(): CaseRecord[];
+  get(id: string): CaseRecord | undefined;
+}
