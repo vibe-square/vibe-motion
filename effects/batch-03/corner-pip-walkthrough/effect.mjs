@@ -181,7 +181,7 @@ export function draw(ctx, t, width, height, params) {
   // 1.3..2.25s 平滑缩进左下角小窗，主画面展示暗色节点工作流
   // 2.35..3.65s 光标拖拽操作对象接入目标节点
   // 3.65..4.15s 点击运行按钮 + 连线光脉冲传导
-  // 4.45..6.8s 右上输出区呈现完整动态结果，左下小窗人物自然反应
+  // 4.45..6.8s 右下输出区呈现完整动态结果，左下小窗人物自然反应
   const shrinkP = tween(t, 1.25, 2.2, ease.inOutCubic);
   const uiAlpha = tween(t, 1.3, 2.15, ease.outCubic);
   const dragP = tween(t, 2.45, 3.6, ease.inOutCubic);
