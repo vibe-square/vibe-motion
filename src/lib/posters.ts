@@ -28,6 +28,7 @@ const COVER_LABELS: Record<string, string> = {
   'local-focus-spotlight': '局部聚焦',
   'shape-match-transition': '同形转场',
   'rhythmic-type-layout': '节拍排版',
+  'area-proportion-sieve': '面积筛选',
 };
 
 export function coverLabel(record: CaseRecord): string {

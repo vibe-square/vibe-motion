@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -329,29 +330,21 @@ test('runIngest：支持预检、拒绝失败项、保护手工案例、且重�
   }
 });
 
-test('已入库的 10 组原创 Demo 清单、静态成片与案例关联完整且未误标复现', () => {
+test('已入库的全部原创 Demo 清单、静态成片与案例关联完整且未误标复现', () => {
   const root = new URL('..', import.meta.url).pathname;
   const manifestPath = join(root, 'public', 'demos', 'manifest.json');
   assert.equal(existsSync(manifestPath), true, 'public/demos/manifest.json 应已生成');
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as DemoManifest;
-  assert.equal(manifest.items.length, 10);
 
   const readme = readFileSync(join(root, 'README.md'), 'utf8');
-  const caseFiles = [
-    'split-seam-motion.md',
-    'kinetic-type-interact.md',
-    'double-action-impact.md',
-    'whip-silhouette-release.md',
-    'progressive-cuts-slowmo.md',
-    'point-first.md',
-    'question-contrast.md',
-    'local-focus-spotlight.md',
-    'shape-match-transition.md',
-    'rhythmic-type-layout.md',
-  ].map((name) => ({ name, content: readFileSync(join(root, 'examples', name), 'utf8') }));
+  const caseFiles = readdirSync(join(root, 'examples'))
+    .filter((name) => name.endsWith('.md') && name !== 'TEMPLATE.md')
+    .sort()
+    .map((name) => ({ name, content: readFileSync(join(root, 'examples', name), 'utf8') }));
 
   const attached = attachDemoManifest(parseLibrary(readme, caseFiles), manifest);
-  assert.equal(attached.length, 10);
+  assert.ok(attached.length >= 11, `expected >= 11 attached cases, got ${attached.length}`);
+  assert.equal(manifest.items.length, attached.length);
   for (const rec of attached) {
     assert.ok(rec.demo, `${rec.id} 应挂载原创 Demo`);
     assert.equal(rec.demo.verification.renderPassed, true);

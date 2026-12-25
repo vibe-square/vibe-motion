@@ -20,9 +20,10 @@ const byId = (id: string) => {
   return found;
 };
 
-test('解析 README 索引顺序与全部 10 条真实案例', () => {
+test('解析 README 索引顺序与全部真实案例（保留首批 10 条顺序并支持后续批次扩展）', () => {
+  assert.ok(cases.length >= 11, `expected >= 11 cases, got ${cases.length}`);
   assert.deepEqual(
-    cases.map((c) => c.id),
+    cases.slice(0, 10).map((c) => c.id),
     [
       'split-seam-motion',
       'kinetic-type-interact',
@@ -38,13 +39,15 @@ test('解析 README 索引顺序与全部 10 条真实案例', () => {
   );
   assert.deepEqual(
     cases.map((c) => c.order),
-    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+    cases.map((_, idx) => idx + 1),
   );
-  assert.equal(cases.filter((c) => c.status === '参考').length, 5);
-  assert.equal(cases.filter((c) => c.status === '示意').length, 5);
+  assert.ok(cases.filter((c) => c.status === '参考').length >= 6);
+  assert.ok(cases.filter((c) => c.status === '示意').length >= 5);
   assert.equal(cases.filter((c) => c.status === '已复现').length, 0);
   // 模板文件不被当作案例
   assert.ok(!cases.some((c) => c.id === 'TEMPLATE'));
+  // 所有案例 ID 均唯一
+  assert.equal(new Set(cases.map((c) => c.id)).size, cases.length);
 });
 
 test('每条案例的必备内容都非空，提示词变量与模板一致', () => {
@@ -261,8 +264,8 @@ test('状态筛选、组合筛选与无结果', () => {
   assert.deepEqual(ids({ query: '切镜 发飘', scope: 'all' }), ['double-action-impact']);
   assert.deepEqual(ids({ query: '不存在的关键词xyz' }), []);
   assert.deepEqual(ids({ query: '  标题  ' }), ['kinetic-type-interact', 'rhythmic-type-layout']);
-  assert.equal(ids({}).length, 10);
-  assert.equal(filterCases(cases, baseFilter).length, 10);
+  assert.equal(ids({}).length, cases.length);
+  assert.equal(filterCases(cases, baseFilter).length, cases.length);
 });
 
 test('不按平台或创作场景分类：结果只由问题、效果、手法与文本决定', () => {
@@ -279,7 +282,7 @@ test('筛选状态判断与清除后恢复全部', () => {
   assert.equal(hasActiveFilter({ ...baseFilter, query: '标题' }), true);
   assert.equal(hasActiveFilter({ ...baseFilter, scope: 'effect' }), true);
   assert.equal(hasActiveFilter({ ...baseFilter, status: '参考' }), true);
-  assert.equal(filterCases(cases, baseFilter).length, 10);
+  assert.equal(filterCases(cases, baseFilter).length, cases.length);
 });
 
 test('提示词替换变量：全部替换、重复替换、未填写保留占位', () => {
