@@ -39,6 +39,10 @@ const COVER_LABELS: Record<string, string> = {
   'component-explode-reassemble': '拆解重组',
   'depth-card-spotlight': '纵深立牌',
   'dual-angle-gaze-cut': '正侧切镜',
+  'corner-pip-walkthrough': '左下画中画',
+  'asset-grid-closeup': '矩阵拼屏',
+  'diagonal-dual-compare': '斜角双窗',
+  'prompt-bar-live-verify': '指令验货',
 };
 
 export function coverLabel(record: CaseRecord): string {
