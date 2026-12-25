@@ -32,6 +32,8 @@ const COVER_LABELS: Record<string, string> = {
   'matrix-anchor-sweep': '矩阵锁栏',
   'causal-loop-polarity': '因果环路',
   'unit-recluster-shift': '粒子重排',
+  'tree-branch-drilldown': '树状展开',
+  'sankey-flow-conserve': '桑基守恒',
 };
 
 export function coverLabel(record: CaseRecord): string {
