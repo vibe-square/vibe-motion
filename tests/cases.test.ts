@@ -263,7 +263,10 @@ test('状态筛选、组合筛选与无结果', () => {
   assert.deepEqual(ids({ query: '快切', scope: 'all' }), ['whip-silhouette-release', 'progressive-cuts-slowmo']);
   assert.deepEqual(ids({ query: '切镜 发飘', scope: 'all' }), ['double-action-impact']);
   assert.deepEqual(ids({ query: '不存在的关键词xyz' }), []);
-  assert.deepEqual(ids({ query: '  标题  ' }), ['kinetic-type-interact', 'rhythmic-type-layout']);
+  const trimmedTitleHits = ids({ query: '  标题  ' });
+  assert.deepEqual(trimmedTitleHits, ids({ query: '标题' }));
+  assert.ok(trimmedTitleHits.includes('kinetic-type-interact'));
+  assert.ok(trimmedTitleHits.includes('rhythmic-type-layout'));
   assert.equal(ids({}).length, cases.length);
   assert.equal(filterCases(cases, baseFilter).length, cases.length);
 });

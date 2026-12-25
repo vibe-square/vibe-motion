@@ -29,6 +29,9 @@ const COVER_LABELS: Record<string, string> = {
   'shape-match-transition': '同形转场',
   'rhythmic-type-layout': '节拍排版',
   'area-proportion-sieve': '面积筛选',
+  'matrix-anchor-sweep': '矩阵锁栏',
+  'causal-loop-polarity': '因果环路',
+  'unit-recluster-shift': '粒子重排',
 };
 
 export function coverLabel(record: CaseRecord): string {
