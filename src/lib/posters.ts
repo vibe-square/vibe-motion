@@ -37,6 +37,8 @@ const COVER_LABELS: Record<string, string> = {
   'timeline-compress-expand': '双轴缩放',
   'sliding-window-aggregate': '滑窗汇总',
   'component-explode-reassemble': '拆解重组',
+  'depth-card-spotlight': '纵深立牌',
+  'dual-angle-gaze-cut': '正侧切镜',
 };
 
 export function coverLabel(record: CaseRecord): string {
