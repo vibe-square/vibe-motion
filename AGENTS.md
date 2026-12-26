@@ -6,7 +6,14 @@
 
 同一剪法可以用在不同作品里。案例收录、索引和推荐都围绕**创作者遇到的问题和预期效果**，平台名只用于注明参考出处。示例题材不限制后续选材，也不代表用户偏好。不要限定剪辑工具。
 
-当前只维护中文案例和文档。剪辑灵感库 Dashboard 已有可本地运行的版本：内容来源仍是 [README](README.md) 的案例索引与 `examples/*.md`，构建时由 `vite.config.ts` 的 `virtual:cases` 解析，不在页面或数据文件里另存一份。本地命令：`npm install`、`npm run dev`（默认 http://127.0.0.1:5173/）、`npm run build`、`npm run preview`（默认 http://127.0.0.1:4173/）、`npm test`、`npm run check`。Skill 仍在规划中；多用户只保留数据边界（稳定内容 ID 即 `examples/` 文件名、可选贡献者与复现演示字段、`src/data/repository.ts` 的 `CaseRepository` 读取接口），暂不做多用户、登录、权限、上传界面或后台服务。未另行授权时不抓取视频、不对外发布。
+当前只维护中文案例和文档。剪辑灵感库 Dashboard 已有可本地运行的版本：内容来源仍是 [README](README.md) 的案例索引与 `examples/*.md`，构建时由 `vite.config.ts` 的 `virtual:cases` 解析，不在页面或数据文件里另存一份。本地命令：`npm install`、`npm run dev`（默认 http://127.0.0.1:5173/）、`npm run build`、`npm run preview`（严格绑定 http://127.0.0.1:4181/）、`npm run preview:status|start|stop|restart|update|rollback`、`npm test`、`npm run check`。Skill 仍在规划中；多用户只保留数据边界（稳定内容 ID 即 `examples/` 文件名、可选贡献者与复现演示字段、`src/data/repository.ts` 的 `CaseRepository` 读取接口），暂不做多用户、登录、权限、上传界面或后台服务。未另行授权时不抓取视频、不对外发布。
+
+## 本地预览入口与分工
+
+- **唯一常驻入口**：本项目本地预览统一固定为 `http://127.0.0.1:4181/`，仅绑定回环地址并严格锁定端口（`strictPort: true`）；端口被外部或不明进程占用时直接报错并保留现场，禁止自动递增端口。
+- **专管职责**：只有专门负责 `vibe-motion` 本地预览的 Antigravity 会话负责维护常驻入口 `http://127.0.0.1:4181/`（在专用 Orca `--keep-open` 服务终端中运行已验收 `main` 的版本化静态构建，支持预验证后平滑切换与回滚，不依赖临时开发分支或临时工作树）。不做模型轮询、定时任务、开机启动、系统级守护或公网部署。
+- **其他开发者/代理验收规范**：开发或验收未合入改动时，可在其他未占用的回环端口启动临时实例（例如 `npx vite preview --host 127.0.0.1 --port <临时端口> --strictPort`），严禁占用 `4181` 或其他项目端口，且**必须在任务结束前优雅停止并确认端口释放**。改动合入 `main` 后，交回专管本地预览的 Antigravity 会话执行 `npm run preview:update` 更新常驻入口。
+- **安全边界与不入库产物**：停止任何进程前必须交叉核对端口、进程命令、工作目录与 HTTP 服务身份，禁止按端口盲杀、批量杀 `node`、强杀不明进程、关闭用户终端或删除工作区/素材/依赖。运行态目录 `.preview/`（含版本快照、PID/状态文件、日志）与 `dist/` 均已忽略，禁止提交进仓库。
 
 ## 添加与验证案例
 

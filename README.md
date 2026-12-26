@@ -58,13 +58,21 @@
 npm install       # 安装依赖（Node 22 或更新，本次用 Node 24 验证）
 npm run dev       # 本地开发预览，默认 http://127.0.0.1:5173/
 npm run build     # 类型检查并生成 dist/
-npm run preview   # 预览构建产物，默认 http://127.0.0.1:4173/
-npm test          # 解析、筛选、提示词替换与 Demo 管道测试
+npm run preview   # 预览构建产物，严格绑定 http://127.0.0.1:4181/（冲突不递增）
+npm run preview:status    # 查看 4181 常驻预览状态、进程归属、当前与可回滚版本
+npm run preview:update    # 基于已验收 main 独立构建并预验证，通过后平滑切换到 4181
+npm run preview:start     # 幂等启动（已运行同实例则复用；端口冲突时报错保留现场）
+npm run preview:stop      # 核验服务身份后优雅停止并确认端口释放
+npm run preview:restart   # 核验身份后优雅重启
+npm run preview:rollback  # 回滚到上一可用版本并校验恢复
+npm test          # 解析、筛选、提示词替换、Demo 管道与本地预览管理测试
 npm run check     # 仅做 TypeScript 类型检查
 npm run demo:render      # 批量离线渲染并校验 effects/batch-01（详见 docs/demo-pipeline.md）
 npm run demo:ingest:dry  # 预检待入库 Demo 与案例文档（不写入）
 npm run demo:ingest      # 按稳定 ID 幂等入库到 public/demos/ 与案例索引
 ```
+
+> 本地常驻入口统一为 `http://127.0.0.1:4181/`，仅绑定回环地址，由专管本地预览的维护会话基于已验收 `main` 更新；其他开发验收请使用临时回环端口（`npx vite preview --host 127.0.0.1 --port <临时端口> --strictPort`），并在验收结束后及时关闭。
 
 - 首页是暗色全屏海报带：滚轮、拖动或 ← → 切换，中央海报联动下方标题；点“看拆解与提示词”或中央海报打开详情。手机端用横向滑动和按钮切换。
 - 可按剪辑问题、手法或预期效果搜索，并按状态（示意、参考、已复现）筛选；不按平台或创作场景分类。清除搜索、范围或状态后恢复浏览全部案例。手机端范围与状态收在顶栏“筛选”面板里，选完点“查看 N 条结果”回到海报带。

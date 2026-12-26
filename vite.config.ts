@@ -51,6 +51,6 @@ function casesPlugin(root: string): Plugin {
 export default defineConfig({
   plugins: [casesPlugin(process.cwd())],
   server: { host: '127.0.0.1', port: 5173, strictPort: false },
-  preview: { host: '127.0.0.1', port: 4173, strictPort: false },
+  preview: { host: '127.0.0.1', port: 4181, strictPort: true },
   build: { target: 'es2022' },
 });
