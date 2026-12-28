@@ -11,11 +11,13 @@ import {
   isSafeRelativeMediaPath,
   loadMotionRecord,
   validateMotionRecord,
+// @ts-expect-error untyped ESM skill module
 } from '../skills/impl-motion/scripts/lib/motion_schema.mjs';
 import {
   extractCaseIdFromRef,
   loadLibrary,
   searchCases,
+// @ts-expect-error untyped ESM skill module
 } from '../skills/impl-motion/scripts/lib/library.mjs';
 import {
   MissingAssetsError,
@@ -24,13 +26,17 @@ import {
   prepareIsolatedOutputDir,
   resolveAndValidateInputs,
   selectEngine,
+// @ts-expect-error untyped ESM skill module
 } from '../skills/impl-motion/scripts/lib/engine.mjs';
 
 const execFileAsync = promisify(execFile);
 const REPO_ROOT = new URL('..', import.meta.url).pathname;
 const CLI_PATH = join(REPO_ROOT, 'skills', 'impl-motion', 'scripts', 'impl_motion.mjs');
 
-async function generateTestLandscapeClip(outPath, { color = '0x2563eb', boxColor = '0xfbbf24', duration = 5.5, withAudio = false }) {
+async function generateTestLandscapeClip(
+  outPath: string,
+  { color = '0x2563eb', boxColor = '0xfbbf24', duration = 5.5, withAudio = false },
+): Promise<void> {
   const args = [
     '-y',
     '-hide_banner',
@@ -186,7 +192,10 @@ test('安全边界：缺少关键素材立即报错，不静默回退到原 demo
 
   await assert.rejects(
     () => resolveAndValidateInputs('diagonal-dual-compare', []),
-    (err) => err instanceof MissingAssetsError && err.details.missing.length === 2,
+    (err: unknown) =>
+      err instanceof MissingAssetsError &&
+      Array.isArray((err as { details?: { missing?: unknown[] } }).details?.missing) &&
+      (err as { details: { missing: unknown[] } }).details.missing.length === 2,
   );
 
   // 非空输出目录未传 --overwrite 时拒绝覆盖
@@ -246,7 +255,7 @@ test('端到端实测（外部干净工程）：斜对角双窗对比、输入�
           [CLI_PATH, 'render', '--library', REPO_ROOT, '--case', 'diagonal-dual-compare', '--clip-a', clipA],
           { cwd: workDir },
         ),
-      (err) => err.code === 2,
+      (err: unknown) => typeof err === 'object' && err !== null && 'code' in err && (err as { code?: unknown }).code === 2,
     );
 
     // 2. 用自然语言触发斜对角双窗对比（cwd 在仓库外的干净目录！）
@@ -457,6 +466,165 @@ test('端到端实测（外部干净工程）：斜对角双窗对比、输入�
     const voicedJson = JSON.parse(voicedRes.stdout);
     assert.equal(voicedJson.ok, true);
     assert.equal(voicedJson.report.video.audioStreams, 1);
+
+    // 7. 双向互读回归：motion-collect 样例 -> impl-motion（替换变量并剥离陈旧 clip 元数据）-> rerender 保留 parentId -> motion-collect collect --from-motion & validate --strict & 去重
+    const collectCli = join(REPO_ROOT, 'skills', 'motion-collect', 'scripts', 'motion-collect.mjs');
+    if (existsSync(collectCli)) {
+      const upstreamPkgDir = join(workDir, 'upstream-from-collect');
+      mkdirSync(upstreamPkgDir, { recursive: true });
+      const upstreamMotion = join(upstreamPkgDir, 'motion.json');
+      writeFileSync(
+        upstreamMotion,
+        JSON.stringify(
+          {
+            schemaVersion: 1,
+            id: 'collect-pkg-dual-01',
+            caseId: 'diagonal-dual-compare',
+            title: '斜对角双窗同屏对比',
+            intent: '同步对比两版横屏动作差异',
+            video: 'clip.mp4',
+            start: 0,
+            end: 6.2,
+            prompt: {
+              original: null,
+              template: '对比 {{版本A}} 与 {{版本B}} 的 {{同步动作}}，突出 {{关键差异}}。',
+              origin: 'derived',
+            },
+            variables: {
+              版本A: '旧版',
+              版本B: '新版',
+              同步动作: '雨夜回眸过街',
+              关键差异: '轮廓稳定',
+            },
+            beats: [
+              { at: 0, action: '双窗就位' },
+              { at: 1, action: '对齐雨夜回眸过街起点同步播放' },
+              { at: 4.2, action: '峰值同时定格' },
+            ],
+            assets: [],
+            rights: 'local-only',
+            parentId: null,
+            sourceRef: '上游旧样片来源（不应带入新成片）',
+            promptEvidence: '上游旧样片推导依据（不应带入新成片）',
+            verification: { width: 540, height: 960, promptReproduced: false },
+          },
+          null,
+          2,
+        ),
+        'utf8',
+      );
+
+      const outImpl = join(workDir, 'roundtrip-impl');
+      const implRes = await execFileAsync(
+        process.execPath,
+        [
+          CLI_PATH,
+          'render',
+          '--library',
+          REPO_ROOT,
+          '--motion',
+          upstreamMotion,
+          '--clip-a',
+          clipA,
+          '--clip-b',
+          clipB,
+          '--var',
+          '版本A=旧方案',
+          '--var',
+          '版本B=新方案',
+          '--var',
+          '同步动作=滑块横移',
+          '--var',
+          '关键差异=轨迹零抖动',
+          '--id',
+          'roundtrip-impl-v1',
+          '--out',
+          outImpl,
+        ],
+        { cwd: workDir },
+      );
+      const implJson = JSON.parse(implRes.stdout);
+      assert.equal(implJson.ok, true);
+      assert.equal(implJson.motion.parentId, 'collect-pkg-dual-01');
+      // 校验陈旧字段未被错误继承，且 beat.action 中旧变量已同步替换为新值
+      assert.equal(implJson.motion.sourceRef, undefined);
+      assert.equal(implJson.motion.promptEvidence, undefined);
+      assert.equal(implJson.motion.verification, undefined);
+      assert.match(implJson.motion.beats[1].action, /滑块横移/);
+      assert.doesNotMatch(implJson.motion.beats[1].action, /雨夜回眸过街/);
+
+      // rerender 替换 clipB 后仍保留 parentId
+      await execFileAsync(process.execPath, [join(outImpl, 'rerender.mjs'), '--clip-b', clipBAlt], {
+        cwd: workDir,
+      });
+      const rerenderedMotion = JSON.parse(readFileSync(join(outImpl, 'motion.json'), 'utf8'));
+      assert.equal(rerenderedMotion.parentId, 'collect-pkg-dual-01');
+
+      // 交给 motion-collect collect --from-motion 回读 + strict 校验 + 重复收录去重
+      const collectOut = join(workDir, 'roundtrip-collected');
+      const col1 = JSON.parse(
+        (
+          await execFileAsync(
+            process.execPath,
+            [
+              collectCli,
+              'collect',
+              '--library',
+              REPO_ROOT,
+              '--no-orca',
+              '--from-motion',
+              join(outImpl, 'motion.json'),
+              '--out',
+              collectOut,
+              '--json',
+            ],
+            { cwd: workDir },
+          )
+        ).stdout,
+      );
+      assert.equal(col1.ok, true);
+      assert.equal(col1.deduplicated, false);
+      assert.equal(col1.caseId, 'diagonal-dual-compare');
+      assert.equal(col1.parentId, rerenderedMotion.id);
+
+      const strictVal = JSON.parse(
+        (
+          await execFileAsync(
+            process.execPath,
+            [collectCli, 'validate', '--path', col1.packageDir, '--strict', '--json'],
+            { cwd: workDir },
+          )
+        ).stdout,
+      );
+      assert.equal(strictVal.ok, true);
+      assert.deepEqual(strictVal.errors, []);
+      assert.deepEqual(strictVal.privacyLeaks, []);
+
+      // 重复收录同一份 motion.json 触发幂等去重
+      const col2 = JSON.parse(
+        (
+          await execFileAsync(
+            process.execPath,
+            [
+              collectCli,
+              'collect',
+              '--library',
+              REPO_ROOT,
+              '--no-orca',
+              '--from-motion',
+              join(outImpl, 'motion.json'),
+              '--out',
+              collectOut,
+              '--json',
+            ],
+            { cwd: workDir },
+          )
+        ).stdout,
+      );
+      assert.equal(col2.ok, true);
+      assert.equal(col2.deduplicated, true);
+      assert.equal(col2.id, col1.id);
+    }
   } finally {
     rmSync(workDir, { recursive: true, force: true });
   }

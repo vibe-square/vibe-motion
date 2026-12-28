@@ -50,9 +50,40 @@
 
 外部视频只记原链接、作者、片段起止时间和自己的观察，不下载或搬运。自有作品可用作品编号和时间段引用。能否展示预览取决于授权范围，和是否复现分开记录。
 
+## 在其他剪辑工程使用 Skills（双向闭环）
+
+仓库内置一对共用 `motion.json`（`schemaVersion: 1`）的零依赖本地 Skill，可在任意外部工程目录直接调用，自动通过本机配置或 Orca 项目登记定位本库（不依赖当前目录位于本仓库或前端门户在线）：
+
+- **[impl-motion](skills/impl-motion/SKILL.md)**（复用案例 / `motion.json` 生成成片）：支持自然语言按剪辑问题检索、指定 `caseId`、详情链接或本地 `motion.json`（含 `caseId: null` 的新剪法）；使用授权真实素材在独立输出目录生成可播放 `output.mp4`、`poster.jpg`、`keyframes/`、可编辑 `timeline.json` / `render-params.json` / `rerender.mjs` 与匹配的 `motion.json`。缺关键素材时直接说明并中止，绝不拿库内原 demo 冒充新作。
+- **[motion-collect](skills/motion-collect/SKILL.md)**（沉淀成片与剪法）：读取普通成片或 `impl-motion` 输出的 `motion.json`，校验时间区间、解码与抽帧联系表，生成含 `motion.json`、`clip.mp4` 与 `case-draft.md` 的独立收录包（幂等去重、衍生自动写入新 `id` 与 `parentId`），并支持按需移交本机 `bot:Motion`（默认仅 `--dry-run`，不自动循环触发）。
+
+两项 Skill 的双向命令行示例（在任意外部项目目录执行）：
+
+```sh
+# 1. 用灵感库案例或已有 motion.json 换用当前项目真实素材生成成片
+node <vibe-motion>/skills/impl-motion/scripts/impl_motion.mjs render \
+  --case diagonal-dual-compare \
+  --clip-a ./raw/v1.mp4 --clip-b ./raw/v2.mp4 \
+  --start-a 0.5 --start-b 0.8 \
+  --var "版本A=旧方案" --var "版本B=新方案" \
+  --var "同步动作=主体横移" --var "关键差异=轨迹稳定无抖动"
+
+# 2. 直接沿用任意 motion.json（含无 caseId 新风格）的节奏与模板换用新素材
+node <vibe-motion>/skills/impl-motion/scripts/impl_motion.mjs render \
+  --motion ./ref-pack/motion.json --main ./raw/current.mp4
+
+# 3. 将刚生成的成片与 motion.json 直接读回收录包并严格校验（无需手工搬运字段）
+node <vibe-motion>/skills/motion-collect/scripts/motion-collect.mjs collect \
+  --from-motion ./vibe-motion-output/<id>/motion.json --out ./.motion-collect --json
+node <vibe-motion>/skills/motion-collect/scripts/motion-collect.mjs validate \
+  --path ./.motion-collect/<collected-id> --strict --json
+```
+
+> 隐私与安全边界：`motion.json` 严格只作数据解析，媒体与资产路径均为相对路径；私有源路径仅留存本机 sidecar 文件（`local-sources.json` / `.local/`），分享或提交 Git 时不携带本机路径。生成与收录分开触发，绝不互相自动循环。
+
 ## 本地预览剪辑灵感库门户
 
-门户已有本地版本，和案例记录共用同一份 Markdown：构建时直接读取本 README 的案例索引与 `examples/*.md`，不另存一份内容。Skill 仍在规划中，之后继续复用同一份案例记录。
+门户已有本地版本，和案例记录共用同一份 Markdown：构建时直接读取本 README 的案例索引与 `examples/*.md`，不另存一份内容。`skills/impl-motion/` 与 `skills/motion-collect/` 直接复用同一份案例记录与 `scripts/cases.ts` 解析器。
 
 ```sh
 npm install       # 安装依赖（Node 22 或更新，本次用 Node 24 验证）

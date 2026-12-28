@@ -280,6 +280,7 @@ export function buildExecutionPlan({
   requestedEngine = null,
   rights = 'local-only',
   runId = null,
+  parentId = null,
   resolvePromptFn = fallbackResolvePrompt,
   segments = null,
   freezeAt = null,
@@ -310,7 +311,18 @@ export function buildExecutionPlan({
       ...(b.caption ? { caption: String(b.caption) } : {}),
     }));
   } else if (upstreamRecord?.beats?.length > 0) {
-    resolvedBeats = upstreamRecord.beats.map((b) => ({ ...b }));
+    const oldVars = upstreamRecord.variables ?? {};
+    const replacements = Object.entries(oldVars)
+      .filter(([k, oldVal]) => typeof oldVal === 'string' && oldVal.trim().length >= 2 && typeof mergedVars[k] === 'string' && mergedVars[k].trim() && mergedVars[k].trim() !== oldVal.trim())
+      .map(([k, oldVal]) => [oldVal.trim(), mergedVars[k].trim()])
+      .sort((a, b) => b[0].length - a[0].length);
+    resolvedBeats = upstreamRecord.beats.map((b) => {
+      let action = String(b.action || '').trim();
+      for (const [oldVal, newVal] of replacements) {
+        if (action.includes(oldVal)) action = action.split(oldVal).join(newVal);
+      }
+      return { ...b, action };
+    });
   } else if (caseRecord) {
     resolvedBeats = extractCaseBeats(caseRecord);
   } else {
@@ -381,10 +393,12 @@ export function buildExecutionPlan({
     newId = `${newId}-derived-${stamp.slice(-4)}`;
   }
 
+  const resolvedParentId = upstreamRecord ? upstreamRecord.id : (parentId ? String(parentId).trim() : null);
+
   return {
     id: newId,
     caseId,
-    parentId: upstreamRecord ? upstreamRecord.id : null,
+    parentId: resolvedParentId,
     engine,
     title: finalTitle,
     intent: finalIntent,
@@ -425,9 +439,17 @@ function extractSafeUpstreamExtras(record) {
     'rights',
     'parentId',
   ]);
+  const clipSpecificStale = new Set([
+    'verification',
+    'promptEvidence',
+    'sourceRef',
+    'renderHint',
+    'resolution',
+    'aspectRatio',
+  ]);
   const extras = {};
   for (const [k, v] of Object.entries(record)) {
-    if (core.has(k)) continue;
+    if (core.has(k) || clipSpecificStale.has(k)) continue;
     if (findLeakedLocalPaths(v).length === 0) {
       extras[k] = v;
     }
@@ -1300,6 +1322,7 @@ async function main() {
       '--beats-json', JSON.stringify(params.beats || []),
     ];
     if (params.caseId) cliArgs.push('--case', params.caseId);
+    if (params.parentId) cliArgs.push('--parent-id', params.parentId);
     for (const inp of resolvedInputs) {
       cliArgs.push('--input', \`\${inp.role}=\${inp.path}\`);
       if (inp.start) cliArgs.push('--start', \`\${inp.role}=\${inp.start}\`);
@@ -1386,6 +1409,7 @@ export async function executeRender({
     schemaVersion: 1,
     engine: plan.engine,
     caseId: plan.caseId,
+    parentId: plan.parentId,
     title: plan.title,
     intent: plan.intent,
     aspectRatio: plan.aspect.label,

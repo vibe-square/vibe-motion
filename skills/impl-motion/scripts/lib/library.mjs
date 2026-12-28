@@ -115,7 +115,7 @@ export function locateLibrary(explicitPath) {
     return { path: resolved, source: 'explicit' };
   }
 
-  const envPath = process.env.VIBE_MOTION_HOME || process.env.VIBE_MOTION_LIBRARY;
+  const envPath = process.env.VIBE_MOTION_HOME || process.env.VIBE_MOTION_LIBRARY || process.env.VIBE_MOTION_LIB;
   if (envPath && isValidLibraryRoot(envPath)) {
     return { path: resolve(envPath), source: 'env' };
   }

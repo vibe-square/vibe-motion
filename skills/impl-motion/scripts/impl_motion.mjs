@@ -227,6 +227,9 @@ function parseCliArgs(argv) {
       case '--id':
         opts.runId = next();
         break;
+      case '--parent-id':
+        opts.parentId = next();
+        break;
       case '--rights':
         opts.rights = next();
         break;
@@ -497,6 +500,7 @@ async function cmdPlanOrRender(mode, rawOpts) {
       requestedEngine: opts.engine,
       rights: opts.rights || 'local-only',
       runId: opts.runId,
+      parentId: opts.parentId || null,
       resolvePromptFn: library?.resolvePrompt ?? fallbackResolvePrompt,
       segments: opts.segments,
       freezeAt: opts.freezeAt,
@@ -540,6 +544,7 @@ async function cmdPlanOrRender(mode, rawOpts) {
     requestedEngine: opts.engine,
     rights: opts.rights || 'local-only',
     runId: opts.runId,
+    parentId: opts.parentId || null,
     resolvePromptFn: library?.resolvePrompt ?? fallbackResolvePrompt,
     segments: opts.segments,
     freezeAt: opts.freezeAt,

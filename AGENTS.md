@@ -6,7 +6,7 @@
 
 同一剪法可以用在不同作品里。案例收录、索引和推荐都围绕**创作者遇到的问题和预期效果**，平台名只用于注明参考出处。示例题材不限制后续选材，也不代表用户偏好。不要限定剪辑工具。
 
-当前只维护中文案例和文档。剪辑灵感库 Dashboard 已有可本地运行的版本：内容来源仍是 [README](README.md) 的案例索引与 `examples/*.md`，构建时由 `vite.config.ts` 的 `virtual:cases` 解析，不在页面或数据文件里另存一份。本地命令：`npm install`、`npm run dev`（默认 http://127.0.0.1:5173/）、`npm run build`、`npm run preview`（严格绑定 http://127.0.0.1:4181/）、`npm run preview:status|start|stop|restart|update|rollback`、`npm test`、`npm run check`。Skill 仍在规划中；多用户只保留数据边界（稳定内容 ID 即 `examples/` 文件名、可选贡献者与复现演示字段、`src/data/repository.ts` 的 `CaseRepository` 读取接口），暂不做多用户、登录、权限、上传界面或后台服务。未另行授权时不抓取视频、不对外发布。
+当前只维护中文案例和文档。剪辑灵感库 Dashboard 已有可本地运行的版本：内容来源仍是 [README](README.md) 的案例索引与 `examples/*.md`，构建时由 `vite.config.ts` 的 `virtual:cases` 解析，不在页面或数据文件里另存一份。本地命令：`npm install`、`npm run dev`（默认 http://127.0.0.1:5173/）、`npm run build`、`npm run preview`（严格绑定 http://127.0.0.1:4181/）、`npm run preview:status|start|stop|restart|update|rollback`、`npm test`、`npm run check`。`skills/impl-motion/` 与 `skills/motion-collect/` 已提供跨工程双向 Skill（共用 `motion.json` schema v1，分开触发不自动循环，优先复用 `scripts/cases.ts`）；多用户只保留数据边界（稳定内容 ID 即 `examples/` 文件名、可选贡献者与复现演示字段、`src/data/repository.ts` 的 `CaseRepository` 读取接口），暂不做多用户、登录、权限、上传界面或后台服务。未另行授权时不抓取视频、不对外发布。
 
 ## 本地预览入口与分工
 
