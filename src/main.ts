@@ -1,6 +1,11 @@
 import './styles.css';
-import { caseRepository } from './data/repository.ts';
-import type { CaseRecord } from './data/types.ts';
+import {
+  caseRepository as staticCaseRepository,
+  createStaticCaseRepository,
+  loadLocalLibraryCases,
+  mergeCaseRecords,
+} from './data/repository.ts';
+import type { CaseRecord, CaseRepository } from './data/types.ts';
 import {
   DEFAULT_FILTER,
   filterCases,
@@ -16,11 +21,12 @@ import { createWebGLStage, isWebGLAvailable, type BandController } from './lib/s
 import { createPreviewVideoController, isCoarsePointer } from './lib/videoPreview.ts';
 import { createDetail } from './ui/detail.ts';
 
-const allCases = caseRepository
+let caseRepository: CaseRepository = staticCaseRepository;
+let allCases: CaseRecord[] = caseRepository
   .list()
   .slice()
   .sort((a, b) => a.order - b.order);
-const total = allCases.length;
+let total = allCases.length;
 
 const STATUS_CLASS: Record<string, string> = {
   示意: 'status-schematic',
@@ -325,12 +331,14 @@ function renderGrid() {
       let media: string;
       if (demo?.posterUrl) {
         const fallbackPoster = getWidePosterDataUrl(record, total);
+        const isLandscape = demo.width > demo.height;
+        const badgeLabel = demo.localOnly ? `本机收录 · ${Math.round(demo.duration)}s` : `DEMO · ${Math.round(demo.duration)}s`;
         media = `
           <span class="grid-demo-backdrop" style="background-image:url('${escapeHtml(demo.posterUrl)}')" aria-hidden="true"></span>
-          <span class="grid-demo-frame">
-            <img src="${escapeHtml(demo.posterUrl)}" alt="" width="720" height="1280" loading="lazy" ${fallbackPoster ? `data-fallback="${escapeHtml(fallbackPoster)}"` : ''} />
+          <span class="grid-demo-frame${isLandscape ? ' is-landscape' : ''}">
+            <img src="${escapeHtml(demo.posterUrl)}" alt="" width="${demo.width || 720}" height="${demo.height || 1280}" loading="lazy" ${fallbackPoster ? `data-fallback="${escapeHtml(fallbackPoster)}"` : ''} />
           </span>
-          <span class="demo-pill-badge">DEMO · ${Math.round(demo.duration)}s</span>
+          <span class="demo-pill-badge">${badgeLabel}</span>
           <button type="button" class="grid-demo-toggle" data-grid-preview="${escapeHtml(record.id)}" aria-pressed="false" aria-label="预览 ${escapeHtml(record.shortTitle)} Demo">▶ 预览</button>`;
       } else {
         // 无 Demo 时继续使用 8:5 横向完整构图，避免裁切竖版海报上的大字与标签
@@ -469,22 +477,27 @@ function openDetail(record: CaseRecord, opts: { push?: boolean } = {}) {
   if (push) history.pushState({ caseId: record.id }, '', `#/case/${record.id}`);
 }
 
-detail = createDetail(must<HTMLElement>('#detail'), {
-  total,
-  onOpen: () => {
-    detailOpen = true;
-    app.inert = true;
-    syncBandActive();
-  },
-  onClose: () => {
-    detailOpen = false;
-    app.inert = false;
-    syncBandActive();
-    if (location.hash.startsWith('#/case/')) {
-      history.replaceState(history.state, '', `${location.pathname}${location.search}`);
-    }
-  },
-});
+function createDetailController() {
+  detail?.destroy();
+  detail = createDetail(must<HTMLElement>('#detail'), {
+    total,
+    onOpen: () => {
+      detailOpen = true;
+      app.inert = true;
+      syncBandActive();
+    },
+    onClose: () => {
+      detailOpen = false;
+      app.inert = false;
+      syncBandActive();
+      if (location.hash.startsWith('#/case/')) {
+        history.replaceState(history.state, '', `${location.pathname}${location.search}`);
+      }
+    },
+  });
+}
+
+createDetailController();
 
 window.addEventListener('popstate', () => {
   const id = hashCaseId();
@@ -710,12 +723,22 @@ function bindEvents() {
 
 function renderFooterStats() {
   const count = (status: string) => allCases.filter((c) => c.status === status).length;
-  const demoCount = allCases.filter((c) => Boolean(c.demo)).length;
+  const localCount = allCases.filter((c) => Boolean(c.localOnly)).length;
+  const demoCount = allCases.filter((c) => Boolean(c.demo) && !c.localOnly).length;
   const demoPart = demoCount > 0 ? ` · 原创 Demo ${demoCount}` : '';
-  footerStats.textContent = `共 ${total} 条${demoPart} · 参考 ${count('参考')} · 示意 ${count('示意')} · 已复现 ${count('已复现')}`;
+  const localPart = localCount > 0 ? ` · 本机收录 ${localCount}` : '';
+  footerStats.textContent = `共 ${total} 条${demoPart}${localPart} · 参考 ${count('参考')} · 示意 ${count('示意')} · 已复现 ${count('已复现')}`;
 }
 
-function init() {
+async function init() {
+  const localCases = await loadLocalLibraryCases();
+  if (localCases.length > 0) {
+    const merged = mergeCaseRecords(staticCaseRepository.list(), localCases);
+    caseRepository = createStaticCaseRepository(merged);
+    allCases = merged;
+    total = merged.length;
+    createDetailController();
+  }
   renderFooterStats();
   const params = new URLSearchParams(location.search);
   const q = params.get('q') ?? '';
@@ -751,4 +774,4 @@ function init() {
   }
 }
 
-init();
+void init();

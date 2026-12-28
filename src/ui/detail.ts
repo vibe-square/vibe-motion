@@ -160,9 +160,15 @@ function demoStageHtml(record: CaseRecord, demo: PlayableDemo): string {
   const reproducedTag = demo.verification.promptReproduced
     ? '<span class="verify-pill is-ok">提示词已实拍复现</span>'
     : '<span class="verify-pill is-muted">提示词未实拍复现</span>';
+  const isLandscape = demo.width > demo.height;
+  const audioLabel = demo.hasAudio ? '含原声' : '无音轨';
+  const kindLabel = demo.localOnly ? '本机收录片段' : '原创视觉演示';
+  const localBadge = demo.localOnly
+    ? `<span class="verify-pill is-local">本机 ${escapeHtml(demo.rights ?? 'local-only')}</span>`
+    : '';
   return `
-    <section class="detail-demo-card" aria-label="站内原创视觉演示">
-      <div class="detail-demo-stage">
+    <section class="detail-demo-card" aria-label="${escapeHtml(kindLabel)}">
+      <div class="detail-demo-stage${isLandscape ? ' is-landscape' : ''}">
         <video
           id="detail-demo-video"
           class="detail-demo-video"
@@ -170,10 +176,10 @@ function demoStageHtml(record: CaseRecord, demo: PlayableDemo): string {
           poster="${escapeHtml(demo.posterUrl)}"
           controls
           loop
-          muted
+          ${demo.hasAudio ? '' : 'muted'}
           playsinline
           preload="metadata"
-          aria-label="${escapeHtml(record.shortTitle)} 原创视觉演示"
+          aria-label="${escapeHtml(record.shortTitle)} ${escapeHtml(kindLabel)}"
         ></video>
       </div>
       <div class="detail-demo-bar">
@@ -184,10 +190,11 @@ function demoStageHtml(record: CaseRecord, demo: PlayableDemo): string {
         <span class="mono detail-demo-time" id="detail-demo-time">00:00 / ${formatSec(demo.duration)}</span>
       </div>
       <div class="detail-demo-meta">
-        <span class="micro-label">原创视觉演示 · ${demo.width}×${demo.height} · ${demo.duration}s · 无音轨</span>
+        <span class="micro-label">${kindLabel} · ${demo.width}×${demo.height} · ${demo.duration}s · ${audioLabel}</span>
         <div class="verify-pills">
-          ${demo.verification.renderPassed ? '<span class="verify-pill is-ok">渲染已验</span>' : ''}
-          ${demo.verification.variantPassed ? '<span class="verify-pill is-ok">变体已验</span>' : ''}
+          ${localBadge}
+          ${demo.verification.renderPassed ? '<span class="verify-pill is-ok">解码已验</span>' : ''}
+          ${!demo.localOnly && demo.verification.variantPassed ? '<span class="verify-pill is-ok">变体已验</span>' : ''}
           ${reproducedTag}
         </div>
       </div>
@@ -250,7 +257,14 @@ function renderDetailHtml(record: CaseRecord, total: number): string {
         : `<span class="range-pill range-pill-text">文字示意 · 无原片时间</span>`;
   const demo = record.demo;
   const hasUnifiedDemoPrompt = Boolean(demo && demo.prompt.trim() === record.promptTemplate.trim());
-  const hasSeparateDemoPrompt = Boolean(demo && demo.prompt.trim() !== record.promptTemplate.trim());
+  const hasSeparateDemoPrompt = Boolean(demo && demo.prompt.trim() && demo.prompt.trim() !== record.promptTemplate.trim());
+  const hasVariantValues = Boolean(demo && Object.keys(demo.variant ?? {}).length > 0);
+  const originalPromptBlock = record.promptOriginal
+    ? `<details class="prompt-original-box">
+        <summary>查看原工程历史提示词实录（${escapeHtml(record.promptOrigin ?? 'recorded')}）</summary>
+        <pre class="prompt-original-pre">${escapeHtml(record.promptOriginal)}</pre>
+      </details>`
+    : '';
   const mediaBlock = demo
     ? demoStageHtml(record, demo)
     : `<figure class="detail-poster">${posterHtml}</figure>`;
@@ -321,12 +335,14 @@ function renderDetailHtml(record: CaseRecord, total: number): string {
           <section class="detail-section" aria-labelledby="sec-prompt">
             <h3 id="sec-prompt"><span class="sec-num">05</span>可替换提示词${hasUnifiedDemoPrompt && demo ? ` <span class="range-pill">提示词来历：${escapeHtml(demo.promptOrigin)}</span>` : ''}</h3>
             ${record.promptIntro ? `<p class="section-intro">${renderInline(record.promptIntro)}</p>` : ''}
+            ${originalPromptBlock}
             <div class="vars" role="group" aria-label="提示词变量">
               ${variablesBlock(record)}
             </div>
             <div class="prompt-actions">
               <button type="button" class="btn btn-primary" id="copy-prompt">复制提示词</button>
-              ${hasUnifiedDemoPrompt ? '<button type="button" class="btn btn-ghost" id="fill-demo-defaults">填入默认示例</button><button type="button" class="btn btn-ghost" id="fill-demo-variant">填入变体示例</button>' : ''}
+              ${hasUnifiedDemoPrompt ? '<button type="button" class="btn btn-ghost" id="fill-demo-defaults">填入默认示例</button>' : ''}
+              ${hasUnifiedDemoPrompt && hasVariantValues ? '<button type="button" class="btn btn-ghost" id="fill-demo-variant">填入变体示例</button>' : ''}
               <button type="button" class="btn btn-ghost" id="reset-vars">清空变量</button>
               <span class="var-progress" id="var-progress"></span>
             </div>

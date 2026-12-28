@@ -235,6 +235,19 @@ a {
   background: #0f0e14;
 }
 
+.grid-demo-frame.is-landscape {
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto;
+  border-left: 0;
+  border-right: 0;
+}
+
+.grid-demo-frame.is-landscape img,
+.grid-demo-frame.is-landscape .grid-demo-video {
+  object-fit: contain;
+}
+
 .grid-demo-frame img {
   display: block;
   width: 100%;
@@ -301,6 +314,11 @@ a {
   background: #09080f;
 }
 
+.detail-demo-stage.is-landscape {
+  aspect-ratio: 16 / 9;
+  max-height: 320px;
+}
+
 .detail-demo-video {
   display: block;
   width: 100%;
@@ -340,6 +358,37 @@ a {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+
+.verify-pill.is-local {
+  color: #fde68a;
+  border-color: rgba(253, 230, 138, 0.42);
+  background: rgba(253, 230, 138, 0.12);
+}
+
+.prompt-original-box {
+  margin: 0 0 14px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgba(15, 14, 22, 0.72);
+}
+
+.prompt-original-box summary {
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.prompt-original-pre {
+  margin: 10px 0 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: var(--font-mono), var(--font-cn);
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--mute);
 }
 
 .verify-pill {

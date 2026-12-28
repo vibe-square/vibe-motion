@@ -588,6 +588,7 @@ test('端到端实测（外部干净工程）：斜对角双窗对比、输入�
             [
               collectCli,
               'collect',
+              '--local-only',
               '--library',
               REPO_ROOT,
               '--no-orca',
@@ -634,6 +635,7 @@ test('端到端实测（外部干净工程）：斜对角双窗对比、输入�
             [
               collectCli,
               'collect',
+              '--local-only',
               '--library',
               REPO_ROOT,
               '--no-orca',
@@ -807,7 +809,7 @@ test('提示词来源三分支（真实历史 / 推导无原文 / 显式新指�
       (
         await execFileAsync(
           process.execPath,
-          [collectCli, 'collect', '--library', REPO_ROOT, '--no-orca', '--from-motion', join(outRec, 'motion.json'), '--out', collectDir, '--json'],
+          [collectCli, 'collect', '--local-only', '--library', REPO_ROOT, '--no-orca', '--from-motion', join(outRec, 'motion.json'), '--out', collectDir, '--json'],
           { cwd: workDir },
         )
       ).stdout,
@@ -926,7 +928,7 @@ test('提示词来源三分支（真实历史 / 推导无原文 / 显式新指�
       (
         await execFileAsync(
           process.execPath,
-          [collectCli, 'collect', '--library', REPO_ROOT, '--no-orca', '--from-motion', join(outExplicit, 'motion.json'), '--out', collectDir, '--json'],
+          [collectCli, 'collect', '--local-only', '--library', REPO_ROOT, '--no-orca', '--from-motion', join(outExplicit, 'motion.json'), '--out', collectDir, '--json'],
           { cwd: workDir },
         )
       ).stdout,

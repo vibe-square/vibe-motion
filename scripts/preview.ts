@@ -19,6 +19,9 @@ import type { AddressInfo } from 'node:net';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { preview, type Plugin, type PreviewServer } from 'vite';
+import { createLocalLibraryPlugin } from './local-library-server.ts';
+// @ts-expect-error shared zero-dep ESM skill helper
+import { resolveLocalStoreDir } from '../skills/motion-collect/scripts/lib/local-store.mjs';
 
 export const SERVICE_ID = 'vibe-motion-local-preview';
 export const DEFAULT_HOST = '127.0.0.1';
@@ -97,6 +100,7 @@ export interface PreviewOptions {
   port: number;
   repoRoot: string;
   stateDir: string;
+  localStoreDir?: string;
   ref?: string;
   fromWorkdir?: boolean;
   shouldFetch?: boolean;
@@ -925,6 +929,7 @@ async function runServe(opts: PreviewOptions): Promise<void> {
   let reloading = false;
   let shuttingDown = false;
 
+  const effectiveLocalStoreDir = opts.localStoreDir ?? resolveLocalStoreDir();
   const startViteForRelease = async (releaseDir: string): Promise<PreviewServer> => {
     return preview({
       configFile: false,
@@ -937,7 +942,13 @@ async function runServe(opts: PreviewOptions): Promise<void> {
         strictPort: true,
         open: false,
       },
-      plugins: [createMetaPlugin(() => currentState)],
+      plugins: [
+        createMetaPlugin(() => currentState),
+        createLocalLibraryPlugin({
+          getLocalStoreDir: () => effectiveLocalStoreDir,
+          getBaseCaseCount: () => currentState.caseCount || 25,
+        }),
+      ],
     });
   };
 
@@ -1059,18 +1070,22 @@ export async function runStart(opts: PreviewOptions): Promise<void> {
   const logPath = join(stateDir, 'server.log');
   const logFd = openSync(logPath, 'a');
   const scriptPath = fileURLToPath(import.meta.url);
+  const childArgs = [
+    scriptPath,
+    'serve',
+    '--host',
+    host,
+    '--port',
+    String(port),
+    '--state-dir',
+    stateDir,
+  ];
+  if (opts.localStoreDir) {
+    childArgs.push('--local-store', opts.localStoreDir);
+  }
   const child = spawn(
     process.execPath,
-    [
-      scriptPath,
-      'serve',
-      '--host',
-      host,
-      '--port',
-      String(port),
-      '--state-dir',
-      stateDir,
-    ],
+    childArgs,
     {
       cwd: repoRoot,
       detached: true,
@@ -1384,6 +1399,7 @@ function parseCliArgs(argv: string[]): { command: string; opts: PreviewOptions }
   const host = assertLoopbackHost(getFlag('host') ?? DEFAULT_HOST);
   const port = assertValidPort(Number(getFlag('port') ?? DEFAULT_PORT));
   const stateDir = resolve(repoRoot, getFlag('state-dir') ?? DEFAULT_STATE_DIR);
+  const localStoreFlag = getFlag('local-store');
 
   return {
     command,
@@ -1392,6 +1408,7 @@ function parseCliArgs(argv: string[]): { command: string; opts: PreviewOptions }
       port,
       repoRoot,
       stateDir,
+      localStoreDir: localStoreFlag ? resolve(localStoreFlag) : undefined,
       ref: getFlag('ref'),
       fromWorkdir: hasFlag('from-workdir'),
       shouldFetch: !hasFlag('no-fetch'),

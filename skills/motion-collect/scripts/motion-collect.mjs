@@ -3,12 +3,24 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import {
+  DEFAULT_PREVIEW_URL,
+  cleanupVerifiedSourcePackage,
+  discoverProjectPackages,
+  runDeliveryPipeline,
+  verifyLivePreview,
+} from './lib/delivery.mjs';
+import {
   buildReadmeIndexRow,
   generateCaseDraftMarkdown,
   loadLibraryCases,
   locateLibrary,
   matchLibraryCases,
 } from './lib/library.mjs';
+import {
+  computePackageContentSnapshot,
+  ingestPackageToLocalStore,
+  resolveLocalStoreDir,
+} from './lib/local-store.mjs';
 import {
   checkMediaTools,
   computeFileSha256,
@@ -180,7 +192,9 @@ async function cmdLocateLibrary(flags) {
     };
   }
 
-  const loaded = await loadLibraryCases(loc.libraryPath);
+  const loaded = await loadLibraryCases(loc.libraryPath, {
+    localStoreDir: typeof flags['local-store'] === 'string' ? flags['local-store'] : null,
+  });
   const match = matchLibraryCases(loaded.cases, {
     caseId: typeof flags['case-id'] === 'string' ? flags['case-id'] : null,
     query: typeof flags.query === 'string' ? flags.query : '',
@@ -259,6 +273,12 @@ async function cmdInspect(flags) {
 }
 
 async function cmdCollect(flags) {
+  // 现有包优先：传入 --package 或 --existing-package 时直接跳过重剪、重建提示词与抽帧，进入正式流转
+  if (typeof flags.package === 'string' || typeof flags['existing-package'] === 'string') {
+    const pkgPath = typeof flags.package === 'string' ? flags.package : flags['existing-package'];
+    return await cmdDeliver({ ...flags, package: pkgPath });
+  }
+
   const tools = await checkMediaTools();
   if (!tools.ffmpeg || !tools.ffprobe) {
     return { ok: false, error: `缺少必需媒体工具：${tools.errors.join('；')}` };
@@ -855,7 +875,8 @@ async function cmdCollect(flags) {
     });
   }
 
-  return {
+  const localOnlyMode = Boolean(flags['local-only']) || Boolean(flags['no-deliver']);
+  const baseResult = {
     ok: true,
     deduplicated,
     action: deduplicated ? 'reused-and-updated' : 'created',
@@ -876,6 +897,186 @@ async function cmdCollect(flags) {
     libraryLocated: libLoc.found,
     librarySource: libLoc.source,
     warnings,
+  };
+
+  if (localOnlyMode) {
+    return baseResult;
+  }
+
+  // 默认正式流转：自动入库 -> Orca 移交通知 -> 4181 实时验收 -> 严格守卫的可恢复清理
+  const delivery = await runDeliveryPipeline({
+    packageDir,
+    localStoreDir: typeof flags['local-store'] === 'string' ? flags['local-store'] : null,
+    previewUrl: typeof flags['preview-url'] === 'string' ? flags['preview-url'] : DEFAULT_PREVIEW_URL,
+    libraryPath: libLoc.libraryPath,
+    targetBot: typeof flags.to === 'string' ? flags.to.replace(/^bot:/i, '') : 'Motion',
+    dryRun: Boolean(flags['dry-run']),
+    keepSource: Boolean(flags['keep-source']) || Boolean(flags['no-cleanup']),
+    skipHandoff: Boolean(flags['no-handoff']),
+    noOrca: Boolean(flags['no-orca']),
+    mockOrca,
+    forceUpdate: Boolean(flags['force-update']),
+    taskContext: typeof flags['task-context'] === 'string' ? flags['task-context'] : null,
+  });
+
+  return {
+    ...baseResult,
+    ok: delivery.ok || Boolean(delivery.ingestedOk) || delivery.deliveryStatus === 'dry-run-ready',
+    collectionStatus: delivery.deliveryStatus,
+    deliveryStatus: delivery.deliveryStatus,
+    deepLink: delivery.deepLink ?? null,
+    delivery,
+  };
+}
+
+async function cmdDeliver(flags) {
+  const tools = await checkMediaTools();
+  if (!tools.ffmpeg || !tools.ffprobe) {
+    return { ok: false, error: `缺少必需媒体工具：${tools.errors.join('；')}` };
+  }
+
+  let pkgPath =
+    typeof flags.package === 'string'
+      ? flags.package
+      : typeof flags['existing-package'] === 'string'
+        ? flags['existing-package']
+        : typeof flags.path === 'string'
+          ? flags.path
+          : null;
+
+  if (!pkgPath && typeof flags['from-dir'] === 'string') {
+    const discovered = discoverProjectPackages(flags['from-dir']);
+    if (!discovered.ok) {
+      return { ok: false, deliveryStatus: 'failed', error: discovered.reason };
+    }
+    if (discovered.packages.length === 0) {
+      return {
+        ok: false,
+        deliveryStatus: 'failed',
+        error: `在 ${resolve(flags['from-dir'])} 下未找到 .motion-collect/<id> 收录包`,
+      };
+    }
+    if (discovered.packages.length > 1) {
+      return {
+        ok: false,
+        deliveryStatus: 'ambiguous',
+        error: `发现多个候选收录包（${discovered.packages.map((p) => p.id).join(', ')}），为防误操作已保留原状，请用 --package 显式指定目标包。`,
+        candidates: discovered.packages,
+      };
+    }
+    pkgPath = discovered.packages[0].packageDir;
+  }
+
+  if (!pkgPath) {
+    return { ok: false, deliveryStatus: 'failed', error: 'deliver 需要指定 --package <收录包目录> 或 --from-dir <单一工程目录>' };
+  }
+
+  const mockOrca = flags['mock-orca'] ? loadMockOrca(flags['mock-orca']) : null;
+  const noOrca = Boolean(flags['no-orca']);
+  const libLoc = await locateLibrary({
+    explicitPath: typeof flags.library === 'string' ? flags.library : null,
+    cwd: process.cwd(),
+    mockOrca,
+    noOrca,
+  });
+
+  return await runDeliveryPipeline({
+    packageDir: pkgPath,
+    localStoreDir: typeof flags['local-store'] === 'string' ? flags['local-store'] : null,
+    previewUrl: typeof flags['preview-url'] === 'string' ? flags['preview-url'] : DEFAULT_PREVIEW_URL,
+    libraryPath: libLoc.libraryPath,
+    targetBot: typeof flags.to === 'string' ? flags.to.replace(/^bot:/i, '') : 'Motion',
+    dryRun: Boolean(flags['dry-run']),
+    keepSource: Boolean(flags['keep-source']) || Boolean(flags['no-cleanup']),
+    skipHandoff: Boolean(flags['no-handoff']),
+    noOrca,
+    mockOrca,
+    forceUpdate: Boolean(flags['force-update']),
+    taskContext: typeof flags['task-context'] === 'string' ? flags['task-context'] : null,
+  });
+}
+
+async function cmdIngest(flags) {
+  const pkg = typeof flags.package === 'string' ? flags.package : typeof flags.path === 'string' ? flags.path : null;
+  if (!pkg) {
+    return { ok: false, error: 'ingest 需要指定 --package <收录包目录>' };
+  }
+  const storeDir = resolveLocalStoreDir({
+    explicitDir: typeof flags['local-store'] === 'string' ? flags['local-store'] : null,
+  });
+  const res = await ingestPackageToLocalStore({
+    packageDir: pkg,
+    localStoreDir: storeDir,
+    forceUpdate: Boolean(flags['force-update']),
+  });
+  return {
+    ...res,
+    localStoreDir: storeDir,
+    snapshot: undefined,
+  };
+}
+
+async function cmdVerifyLive(flags) {
+  const idFlag = typeof flags.id === 'string' ? flags.id.trim() : null;
+  const pkgFlag = typeof flags.package === 'string' ? flags.package : null;
+  let id = idFlag;
+  let expectedContentSha256 = typeof flags['content-sha'] === 'string' ? flags['content-sha'].trim() : null;
+  let expectedClipSha256 = typeof flags['clip-sha'] === 'string' ? flags['clip-sha'].trim() : null;
+  let expectedTemplate = null;
+  let expectedVariableNames = [];
+
+  if (pkgFlag) {
+    const snap = computePackageContentSnapshot(pkgFlag);
+    id = id || snap.id;
+    expectedContentSha256 = expectedContentSha256 || snap.contentSha256;
+    expectedClipSha256 = expectedClipSha256 || snap.clipSha256;
+    expectedTemplate = snap.record.prompt?.template ?? null;
+    expectedVariableNames = extractVariableNames(expectedTemplate ?? '');
+  }
+  if (!id) {
+    return { ok: false, error: 'verify-live 需要指定 --id <recordId> 或 --package <收录包目录>' };
+  }
+  return await verifyLivePreview({
+    id,
+    previewUrl: typeof flags['preview-url'] === 'string' ? flags['preview-url'] : DEFAULT_PREVIEW_URL,
+    expectedContentSha256,
+    expectedClipSha256,
+    expectedTemplate,
+    expectedVariableNames,
+  });
+}
+
+async function cmdCleanupSource(flags) {
+  const pkg = typeof flags.package === 'string' ? flags.package : null;
+  if (!pkg) {
+    return { ok: false, error: 'cleanup-source 需要指定 --package <源 .motion-collect/<id> 目录>' };
+  }
+  const storeDir = resolveLocalStoreDir({
+    explicitDir: typeof flags['local-store'] === 'string' ? flags['local-store'] : null,
+  });
+  const snap = computePackageContentSnapshot(pkg);
+  const id = typeof flags.id === 'string' ? flags.id.trim() : snap.id;
+  const expectedTemplate = snap.record.prompt?.template ?? '';
+  const previewVerification = await verifyLivePreview({
+    id,
+    previewUrl: typeof flags['preview-url'] === 'string' ? flags['preview-url'] : DEFAULT_PREVIEW_URL,
+    expectedContentSha256: snap.contentSha256,
+    expectedClipSha256: snap.clipSha256,
+    expectedTemplate,
+    expectedVariableNames: extractVariableNames(expectedTemplate),
+  });
+  const cleanup = cleanupVerifiedSourcePackage({
+    sourcePackageDir: pkg,
+    expectedId: id,
+    expectedSnapshot: snap,
+    localStoreDir: storeDir,
+    previewVerification,
+  });
+  return {
+    ok: cleanup.ok,
+    id,
+    previewVerification,
+    cleanup,
   };
 }
 
@@ -1019,20 +1220,24 @@ async function cmdHandoff(flags) {
 
 function usageText() {
   return [
-    'motion-collect — 从当前剪辑工程收录可复用剪法到本地包或移交 bot:Motion',
+    'motion-collect — 从当前剪辑工程收录可复用剪法，默认自动入库本机灵感库、移交同步、实测 4181 并安全清理源包',
     '',
     '用法：',
-    '  node motion-collect.mjs locate-library [--library <dir>] [--query <关键词>] [--case-id <id>] [--no-orca] [--json]',
+    '  node motion-collect.mjs locate-library [--library <dir>] [--local-store <dir>] [--query <关键词>] [--case-id <id>] [--no-orca] [--json]',
     '  node motion-collect.mjs inspect --video <path> [--start <sec>] [--end <sec>] [--beats <json|csv>] [--out <dir>] [--detect-scenes] [--json]',
-    '  node motion-collect.mjs collect (--video <path> | --from-motion <motion.json>) [--meta-file <json>] [--out <dir>] [字段选项...] [--json]',
+    '  node motion-collect.mjs collect (--video <path> | --from-motion <motion.json> | --package <已有包>) [--out <dir>] [--local-only | --dry-run | --keep-source | --no-handoff] [--local-store <dir>] [--preview-url <http://127.0.0.1:4181>] [--json]',
+    '  node motion-collect.mjs deliver (--package <已有收录包目录> | --from-dir <单一工程目录>) [--dry-run | --keep-source | --no-handoff | --mock-orca <json>] [--local-store <dir>] [--preview-url <http://127.0.0.1:4181>] [--json]',
+    '  node motion-collect.mjs ingest --package <收录包目录> [--local-store <dir>] [--force-update] [--json]',
+    '  node motion-collect.mjs verify-live (--id <id> | --package <收录包目录>) [--preview-url <http://127.0.0.1:4181>] [--json]',
+    '  node motion-collect.mjs cleanup-source --package <源 .motion-collect/id> [--local-store <dir>] [--preview-url <http://127.0.0.1:4181>] [--json]',
     '  node motion-collect.mjs validate --path <packageDir|motion.json> [--strict] [--json]',
     '  node motion-collect.mjs handoff --package <packageDir> [--to Motion] [--dry-run | --send | --mock-orca <json>] [--no-orca] [--json]',
     '',
     '安全约定：',
-    '  - handoff 默认 dry-run，绝不自动发送消息或修改仓库；',
-    '  - motion.json 与 case-draft.md 仅保留相对路径，私有源路径仅写入 .local/local-provenance.json；',
-    '  - 缺失原提示词时 prompt.original 必为 null 且 prompt.origin 为 derived；',
-    '  - 截取/渲染成功不标为“已复现”。',
+    '  - 已有 .motion-collect/<id> 包优先通过 deliver 或 collect --package 直接流转，跳过重新剪片与抽帧；',
+    '  - 严格先持久入库、实测 4181 可查可播可读提示词且源包未改动，才可恢复移出源包（仅空时移除外层 .motion-collect）；',
+    '  - local-only 与私有媒体仅存本机持久库，绝不进入 Git 或公开构建；',
+    '  - 缺失原提示词时 prompt.original 必为 null 且 prompt.origin 为 derived；截取/渲染成功不标为“已复现”。',
   ].join('\n');
 }
 
@@ -1057,6 +1262,18 @@ async function main() {
       case 'collect':
         result = await cmdCollect(flags);
         break;
+      case 'deliver':
+        result = await cmdDeliver(flags);
+        break;
+      case 'ingest':
+        result = await cmdIngest(flags);
+        break;
+      case 'verify-live':
+        result = await cmdVerifyLive(flags);
+        break;
+      case 'cleanup-source':
+        result = await cmdCleanupSource(flags);
+        break;
       case 'validate':
         result = await cmdValidate(flags);
         break;
@@ -1064,7 +1281,10 @@ async function main() {
         result = await cmdHandoff(flags);
         break;
       default:
-        result = { ok: false, error: `未知子命令：${command}（支持 locate-library / inspect / collect / validate / handoff）` };
+        result = {
+          ok: false,
+          error: `未知子命令：${command}（支持 locate-library / inspect / collect / deliver / ingest / verify-live / cleanup-source / validate / handoff）`,
+        };
     }
   } catch (err) {
     result = { ok: false, error: err instanceof Error ? err.message : String(err) };

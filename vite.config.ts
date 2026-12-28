@@ -2,6 +2,7 @@ import { defineConfig, type Plugin } from 'vite';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { attachDemoManifest, parseLibrary } from './scripts/cases.ts';
+import { createLocalLibraryPlugin } from './scripts/local-library-server.ts';
 import type { DemoManifest } from './src/data/types.ts';
 
 const VIRTUAL_ID = 'virtual:cases';
@@ -49,7 +50,7 @@ function casesPlugin(root: string): Plugin {
 }
 
 export default defineConfig({
-  plugins: [casesPlugin(process.cwd())],
+  plugins: [casesPlugin(process.cwd()), createLocalLibraryPlugin()],
   server: { host: '127.0.0.1', port: 5173, strictPort: false },
   preview: { host: '127.0.0.1', port: 4181, strictPort: true },
   build: { target: 'es2022' },

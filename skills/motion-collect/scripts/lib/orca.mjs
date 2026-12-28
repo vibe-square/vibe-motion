@@ -13,6 +13,9 @@ export function resolveOrcaCommand(env = process.env, platform = process.platfor
   if (env.ORCA_DEV_REPO_ROOT && env.ORCA_DEV_REPO_ROOT.trim()) {
     return 'orca-dev';
   }
+  if (platform === 'darwin' && existsSync('/Applications/Orca.app/Contents/Resources/bin/orca')) {
+    return '/Applications/Orca.app/Contents/Resources/bin/orca';
+  }
   if (platform === 'linux' && !env.ORCA_TERMINAL_HANDLE && !env.ORCA_SESSION_ID) {
     return 'orca-ide';
   }
@@ -82,12 +85,16 @@ function rightsNotice(rights) {
 }
 
 /** 构造发给 bot:Motion 的本机 handoff 摘要文本（仅本机接收用，不写入分享版 motion.json）。 */
-export function buildHandoffMessage({ packageDir, motionRecord, libraryPath = null }) {
+export function buildHandoffMessage({ packageDir, motionRecord, libraryPath = null, deliveryContext = null }) {
   const absPkg = resolve(packageDir);
-  const duration = Number((motionRecord.end - motionRecord.start).toFixed(2));
+  const duration = Number((motionRecord.end - motionRecord.start).toFixed(3));
   const caseLabel = motionRecord.caseId ? `关联既有案例：${motionRecord.caseId}` : '新剪法候选（caseId: null）';
+  const alreadyIngested = Boolean(deliveryContext?.alreadyIngestedLocally);
+  const lead = alreadyIngested
+    ? '同步通知：一条本地剪辑灵感收录包已由 motion-collect 自动完成严格校验并持久入库到本机灵感库（仅登记同步，无需二次派发重复收录或触发生成循环）：'
+    : '请接收一条由 motion-collect 整理的本地剪辑灵感收录包，并决定是否合入 vibe-motion 灵感库：';
   const lines = [
-    `请接收一条由 motion-collect 整理的本地剪辑灵感收录包，并决定是否合入 vibe-motion 灵感库：`,
+    lead,
     '',
     `- 记录 ID：${motionRecord.id}`,
     `- 案例归属：${caseLabel}`,
@@ -97,11 +104,22 @@ export function buildHandoffMessage({ packageDir, motionRecord, libraryPath = nu
     `- 提示词来历：${motionRecord.prompt.origin}（原始提示词${motionRecord.prompt.original ? '已保留' : '缺失，已填 null'}）`,
     `- 衍生父记录：${motionRecord.parentId ?? '无（独立收录）'}`,
     `- 授权范围：${motionRecord.rights}`,
-    `- 本地收录包位置：${absPkg}`,
-    `- 结构化交换文件：${join(absPkg, 'motion.json')}`,
-    `- 案例草稿：${join(absPkg, 'case-draft.md')}`,
-    `- 索引建议行：${join(absPkg, 'readme-row.txt')}`,
   ];
+  if (alreadyIngested) {
+    lines.push(`- 本机持久入库状态：已持久保存独立副本（deduplicated=${String(Boolean(deliveryContext?.deduplicated))}，contentSha256=${String(deliveryContext?.contentSha256 ?? '').slice(0, 16)}）`);
+    if (deliveryContext?.deepLink) {
+      lines.push(`- 本地预览入口深链：${deliveryContext.deepLink}`);
+    }
+    if (deliveryContext?.taskContext) {
+      lines.push(`- 上下文备注：${deliveryContext.taskContext}`);
+    }
+    lines.push('- 防重复与防循环约定：本条已在本机灵感库完成自动入库与去重，请仅记录状态，切勿再次派发重复收录任务或反向触发 impl-motion 生成循环。');
+  } else {
+    lines.push(`- 本地收录包位置：${absPkg}`);
+    lines.push(`- 结构化交换文件：${join(absPkg, 'motion.json')}`);
+    lines.push(`- 案例草稿：${join(absPkg, 'case-draft.md')}`);
+    lines.push(`- 索引建议行：${join(absPkg, 'readme-row.txt')}`);
+  }
   if (libraryPath) {
     lines.push(`- 定位到的本地灵感库：${resolve(libraryPath)}`);
   }
@@ -157,14 +175,17 @@ export async function runOrcaHandoff({
   libraryPath = null,
   mockOrca = null,
   noOrca = false,
+  deliveryContext = null,
+  handoffDir: explicitHandoffDir = null,
   env = process.env,
 }) {
   const absPkg = resolve(packageDir);
-  const handoffDir = join(absPkg, '.handoff');
+  const handoffDir = explicitHandoffDir ? resolve(explicitHandoffDir) : join(absPkg, '.handoff');
   mkdirSync(handoffDir, { recursive: true });
 
-  const subject = `[motion-collect] 收录候选：${motionRecord.title} (${motionRecord.id})`.slice(0, 140);
-  const messageBody = buildHandoffMessage({ packageDir: absPkg, motionRecord, libraryPath });
+  const subjectPrefix = deliveryContext?.alreadyIngestedLocally ? '[motion-collect] 已本机入库同步' : '[motion-collect] 收录候选';
+  const subject = `${subjectPrefix}：${motionRecord.title} (${motionRecord.id})`.slice(0, 140);
+  const messageBody = buildHandoffMessage({ packageDir: absPkg, motionRecord, libraryPath, deliveryContext });
   const messagePath = join(handoffDir, 'handoff-message.txt');
   writeFileSync(messagePath, messageBody, 'utf8');
 

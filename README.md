@@ -55,12 +55,12 @@
 仓库内置一对共用 `motion.json`（`schemaVersion: 1`）的零依赖本地 Skill，可在任意外部工程目录直接调用，自动通过本机配置或 Orca 项目登记定位本库（不依赖当前目录位于本仓库或前端门户在线）：
 
 - **[impl-motion](skills/impl-motion/SKILL.md)**（复用案例 / `motion.json` 生成成片）：支持自然语言按剪辑问题检索、指定 `caseId`、详情链接或本地 `motion.json`（含 `caseId: null` 的新剪法）；使用授权真实素材在独立输出目录生成可播放 `output.mp4`、`poster.jpg`、`keyframes/`、可编辑 `timeline.json` / `render-params.json` / `rerender.mjs` 与匹配的 `motion.json`。缺关键素材时直接说明并中止，绝不拿库内原 demo 冒充新作。
-- **[motion-collect](skills/motion-collect/SKILL.md)**（沉淀成片与剪法）：读取普通成片或 `impl-motion` 输出的 `motion.json`，校验时间区间、解码与抽帧联系表，生成含 `motion.json`、`clip.mp4` 与 `case-draft.md` 的独立收录包（幂等去重、衍生自动写入新 `id` 与 `parentId`），并支持按需移交本机 `bot:Motion`（默认仅 `--dry-run`，不自动循环触发）。
+- **[motion-collect](skills/motion-collect/SKILL.md)**（沉淀成片与自动入库）：优先直接复用工程中已有的 `.motion-collect/<id>` 包（跳过重剪、重建提示词与抽帧），也可从成片或 `impl-motion` 产物新建收录包；默认一次执行自动完成严格校验、持久保存到本机独立灵感库（`~/.local/share/vibe-motion/local-library`，不进入 Git 或公开 `dist/`）、经本机 Orca 同步通知 `bot:Motion`、实测 `127.0.0.1:4181` 可查可播可读提示词后再可恢复移出源包，同时保留 `--local-only`、`--dry-run`、`--keep-source` 与离线重试途径（不自动循环触发生成）。
 
 两项 Skill 的双向命令行示例（在任意外部项目目录执行）：
 
 ```sh
-# 1. 用灵感库案例或已有 motion.json 换用当前项目真实素材生成成片
+# 1. 用灵感库案例（含本机持久收录案例）或已有 motion.json 换用当前项目真实素材生成成片
 node <vibe-motion>/skills/impl-motion/scripts/impl_motion.mjs render \
   --case diagonal-dual-compare \
   --clip-a ./raw/v1.mp4 --clip-b ./raw/v2.mp4 \
@@ -72,11 +72,13 @@ node <vibe-motion>/skills/impl-motion/scripts/impl_motion.mjs render \
 node <vibe-motion>/skills/impl-motion/scripts/impl_motion.mjs render \
   --motion ./ref-pack/motion.json --main ./raw/current.mp4
 
-# 3. 将刚生成的成片与 motion.json 直接读回收录包并严格校验（无需手工搬运字段）
+# 3. 已有 .motion-collect/<id> 收录包直接正式入库、实测 4181 并安全清理源包（跳过重剪与抽帧）
+node <vibe-motion>/skills/motion-collect/scripts/motion-collect.mjs deliver \
+  --package ./.motion-collect/<id> --json
+
+# 4. 将刚生成的成片与 motion.json 直接收录并正式流转（仅本地打包时加 --local-only）
 node <vibe-motion>/skills/motion-collect/scripts/motion-collect.mjs collect \
   --from-motion ./vibe-motion-output/<id>/motion.json --out ./.motion-collect --json
-node <vibe-motion>/skills/motion-collect/scripts/motion-collect.mjs validate \
-  --path ./.motion-collect/<collected-id> --strict --json
 ```
 
 > 隐私与安全边界：`motion.json` 严格只作数据解析，媒体与资产路径均为相对路径；私有源路径仅留存本机 sidecar 文件（`local-sources.json` / `.local/`），分享或提交 Git 时不携带本机路径。生成与收录分开触发，绝不互相自动循环。

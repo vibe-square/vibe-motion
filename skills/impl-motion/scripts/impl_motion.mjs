@@ -119,6 +119,9 @@ function parseCliArgs(argv) {
       case '--repo':
         opts.library = next();
         break;
+      case '--local-store':
+        opts.localStoreDir = next();
+        break;
       case '--scope':
         opts.scope = next();
         break;
@@ -346,7 +349,7 @@ async function resolveContext(opts) {
   const needLibrary = Boolean(opts.caseRef || upstream?.record?.caseId);
   if (needLibrary) {
     try {
-      library = await loadLibrary(opts.library);
+      library = await loadLibrary(opts.library, { localStoreDir: opts.localStoreDir });
     } catch (err) {
       // 如果仅读取无 caseId 的 motion.json，不要求灵感库必须在线或存在；若用户指定了 --case 则报错
       if (opts.caseRef) throw err;
@@ -376,6 +379,16 @@ async function resolveContext(opts) {
     caseRecord = library.cases.find((c) => c.id === upstream.record.caseId) || null;
   }
 
+  // 若命中的是本机持久收录的本地包，则自动以该包的 motion.json 为上游复用（绝不把原包视频冒充用户新素材）
+  if (caseRecord?.localMotionPath && !upstream) {
+    upstream = loadMotionRecord(caseRecord.localMotionPath);
+    if (upstream.record.caseId === null) {
+      caseRecord = null;
+    } else if (library) {
+      caseRecord = library.cases.find((c) => c.id === upstream.record.caseId && !c.localOnly) || null;
+    }
+  }
+
   // 把 --start 注入 inputs
   const inputsWithStart = opts.inputs.map((inp, idx) => {
     const roleKey = inp.role || (idx === 0 ? 'clipA' : idx === 1 ? 'clipB' : `clip${idx + 1}`);
@@ -399,7 +412,7 @@ async function cmdLocate(opts) {
     process.exitCode = 1;
     return;
   }
-  const lib = await loadLibrary(located.path);
+  const lib = await loadLibrary(located.path, { localStoreDir: opts.localStoreDir });
   console.log(
     JSON.stringify(
       {
@@ -408,6 +421,8 @@ async function cmdLocate(opts) {
         locatedBy: located.source,
         parserSource: lib.parserSource,
         caseCount: lib.cases.length,
+        repoCaseCount: lib.repoCaseCount,
+        localCaseCount: lib.localCaseCount,
         hostProject: host,
       },
       null,
@@ -418,7 +433,7 @@ async function cmdLocate(opts) {
 
 async function cmdSearch(opts) {
   const query = opts.positionals.join(' ').trim() || opts.caseRef || '';
-  const lib = await loadLibrary(opts.library);
+  const lib = await loadLibrary(opts.library, { localStoreDir: opts.localStoreDir });
   const hits = searchCases(lib.cases, query, { scope: opts.scope || 'all', limit: opts.limit || 5 });
   const results = hits.map(({ record, score, matchedBy, matchedTerms }) => {
     const engine = selectEngine({ caseId: record.id });
@@ -471,7 +486,7 @@ async function cmdInspect(opts) {
     }
   }
 
-  const lib = await loadLibrary(opts.library);
+  const lib = await loadLibrary(opts.library, { localStoreDir: opts.localStoreDir });
   const caseId = extractCaseIdFromRef(target);
   const record = caseId ? lib.cases.find((c) => c.id.toLowerCase() === caseId.toLowerCase()) : null;
   if (!record) {

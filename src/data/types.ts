@@ -49,6 +49,14 @@ export interface PlayableDemo {
   variant: Record<string, string>;
   beats: DemoBeat[];
   verification: DemoVerification;
+  /** 可选音轨信息（本地收录片段可能包含原声）。 */
+  audioStreams?: number;
+  hasAudio?: boolean;
+  /** 标记来自本机持久收录库（local-only，不进入公开构建）。 */
+  localOnly?: boolean;
+  rights?: string;
+  contentSha256?: string;
+  clipSha256?: string;
 }
 
 /** public/demos/manifest.json 的结构。 */
@@ -122,6 +130,13 @@ export interface CaseRecord {
   demos: CaseDemo[];
   /** 可选的站内可播放原创视觉演示；由构建时读取 public/demos/manifest.json 自动挂载。 */
   demo?: PlayableDemo;
+  /** 本机持久收录扩展字段（仅回环预览动态加载，不进入公开静态构建）。 */
+  localOnly?: boolean;
+  rights?: string;
+  promptOrigin?: string;
+  promptOriginal?: string | null;
+  contentSha256?: string;
+  clipSha256?: string;
 }
 
 /** 数据读取边界：界面只依赖这个接口，后续换静态 JSON 或接口时不必改页面。 */

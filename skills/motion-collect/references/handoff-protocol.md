@@ -32,14 +32,22 @@
 └── .handoff/                    # 运行 handoff 后生成：消息正文、dry-run 计划、回执或离线导入清单
 ```
 
-## 3. Orca Handoff 到 `bot:Motion`
+## 3. 本机持久灵感库、4181 实时验收与安全清理
 
-- **默认安全模式（`--dry-run`）**：校验收录包完整性与隐私边界，探测本机 Orca 与 `bot:Motion`，写出 `.handoff/handoff-message.txt` 与 `.handoff/handoff-plan.json`，打印将执行的命令，**不实际发消息**。
-- **测试模拟模式（`--mock-orca <mock.json>`）**：走完完整校验、摘要构造与模拟回执流程，绝不触达真实 Orca 或 `bot:Motion`。
-- **正式移交（`--send`，仅在用户明确要求时使用）**：执行：
-  ```sh
-  orca orchestration send --to bot:Motion --type handoff \
-    --subject '<摘要标题>' --body-file '<.handoff/handoff-message.txt>' --json
-  ```
-  移交内容仅包含本机收录包位置、摘要与授权提醒，绝不自动向仓库推送用户原片，也绝不绕过授权范围公开视频。
-- **无 Orca 或目标 bot 离线回退**：自动生成 `.handoff/import-bundle.json`，明确返回 `collectionStatus: "local-saved-pending-import"`，用户可后续再执行移交、人工审阅合入，或直接把目录交给 `impl-motion` 复用。
+- **本机持久库位置**：默认 `~/.local/share/vibe-motion/local-library`（可用 `--local-store` 或 `VIBE_MOTION_LOCAL_STORE` 隔离测试），完全独立于源工程、Git 仓库和 `.preview/releases/` 构建目录。
+  - `packages/<id>/`：逐文件 SHA-256 校验后的完整独立副本（不含 `.local/` 或 `.handoff/`）。
+  - `index.json`：原子写入的内容哈希索引与幂等去重表。
+  - `delivery-state/<id>.json`：记录已入库、已发送/离线待办、4181 验收与清理状态，支持失败/中断后幂等续跑。
+  - `cleanup-trash/<id>-<stamp>/`：源包通过全部门禁后可恢复移出的归档位置。
+- **正式 4181 实时服务与验收**：`scripts/preview.ts` 与 `vite.config.ts` 通过只读回环端点 `/__local_library/cases.json` 与 `/__local_library/files/<id>/<relPath>`（支持 HTTP 206 `Range` 播放，拦截 `.local/`、`.handoff/` 与软链逃逸，无任何删除/写入接口）实时加载本机持久库；`npm run build` 产出的公开 `dist/` 不含任何 `local-only` 内容。
+- **清理门禁（缺一即保留源包）**：
+  1. 本机持久库副本逐文件 SHA-256 与严格校验通过；
+  2. 正式 `http://127.0.0.1:4181/` 身份为 `vibe-motion-local-preview`，可查到同 `contentSha256`/`clipSha256` 的确切条目，提示词模板与变量可读，视频 `Range` 206 与封面 200 均通过；
+  3. 源目录为非软链的 `.motion-collect/<id>`、未被 Git 跟踪或暂存、内容自入库后无新改动；
+  4. 仅在满足上述全部条件后可恢复移出源包，且仅当外层 `.motion-collect/` 不含其他包或用户文件时才移除空目录。
+
+## 4. Orca Handoff 到 `bot:Motion`
+
+- **默认正式流转（`deliver` / `collect`）**：完成本机持久入库后自动向 `bot:Motion` 发送带防循环与已入库上下文的 `handoff` 同步通知（同内容哈希已发过时幂等跳过），再执行 4181 实测验收与安全清理；不把“发过消息”当成入库完成。
+- **预检与隔离模式**：`--dry-run` 仅校验并写出 `.handoff/handoff-plan.json`（不入库、不发送、不清理）；`--local-only` 仅打包不流转；`--mock-orca <mock.json>` 用于自动化测试隔离，绝不触达真实 Orca。
+- **无 Orca 或目标 bot 离线回退**：仍保留本机持久库或本地导入包清单 `.handoff/import-bundle.json`，清晰标注离线待办状态，恢复后重跑 `deliver` 即可幂等续接。

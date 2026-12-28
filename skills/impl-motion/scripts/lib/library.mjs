@@ -152,6 +152,7 @@ async function tryLoadRepoTools(libraryRoot) {
     if (typeof casesMod.parseLibrary === 'function' && typeof casesMod.attachDemoManifest === 'function') {
       return {
         parseLibrary: casesMod.parseLibrary,
+        parseCaseFile: casesMod.parseCaseFile ?? fallbackParseCaseFile,
         attachDemoManifest: casesMod.attachDemoManifest,
         resolvePrompt: promptMod.resolvePrompt ?? fallbackResolvePrompt,
         extractVariableNames: promptMod.extractVariableNames ?? fallbackExtractVariableNames,
@@ -332,9 +333,104 @@ function fallbackAttachDemoManifest(records, manifest) {
 }
 
 /**
- * 加载灵感库全部案例与可选 Demo 清单（不依赖前端服务在线）。
+ * 解析本机持久灵感库目录（与 motion-collect 共用，完全独立于 Git 仓库与临时构建目录）。
  */
-export async function loadLibrary(explicitPath) {
+export function resolveLocalStoreDir(explicitDir = null) {
+  if (explicitDir && String(explicitDir).trim()) return resolve(String(explicitDir).trim());
+  if (process.env.VIBE_MOTION_LOCAL_STORE && process.env.VIBE_MOTION_LOCAL_STORE.trim()) {
+    return resolve(process.env.VIBE_MOTION_LOCAL_STORE.trim());
+  }
+  return join(homedir(), '.local', 'share', 'vibe-motion', 'local-library');
+}
+
+function loadLocalStoreCases({ localStoreDir = null, parseCaseFileFn = fallbackParseCaseFile, baseOrderStart = 26 } = {}) {
+  const storeRoot = resolveLocalStoreDir(localStoreDir);
+  const indexPath = join(storeRoot, 'index.json');
+  if (!existsSync(indexPath)) return [];
+  let indexData;
+  try {
+    indexData = JSON.parse(readFileSync(indexPath, 'utf8'));
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(indexData?.entries)) return [];
+
+  const out = [];
+  let order = baseOrderStart;
+  for (const entry of indexData.entries) {
+    const id = typeof entry?.id === 'string' ? entry.id.trim() : '';
+    if (!id || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/.test(id)) continue;
+    const pkgDir = join(storeRoot, 'packages', id);
+    const motionPath = join(pkgDir, 'motion.json');
+    if (!existsSync(motionPath)) continue;
+    let motion;
+    try {
+      motion = JSON.parse(readFileSync(motionPath, 'utf8'));
+    } catch {
+      continue;
+    }
+    const draftPath = join(pkgDir, 'case-draft.md');
+    let parsed = null;
+    if (existsSync(draftPath)) {
+      try {
+        parsed = parseCaseFileFn(`${id}.md`, readFileSync(draftPath, 'utf8'), order);
+      } catch {
+        parsed = null;
+      }
+    }
+    const vars = Object.entries(motion.variables ?? {}).map(([name, val]) => ({
+      name,
+      description: `示例：${val}`,
+      example: String(val),
+    }));
+    const title = parsed?.title || (String(motion.title || id).includes('：') ? motion.title : `${motion.title || id}：${motion.intent || ''}`);
+    const colon = title.indexOf('：');
+    const shortTitle = parsed?.shortTitle || (colon >= 0 ? title.slice(0, colon).trim() : String(motion.title || id));
+    const problem = parsed?.problem || (colon >= 0 ? title.slice(colon + 1).trim() : String(motion.intent || ''));
+    const duration = Number(entry.duration ?? (motion.end - motion.start) ?? 0);
+
+    out.push({
+      id,
+      order: order++,
+      title,
+      shortTitle,
+      problem,
+      expectedEffect: parsed?.expectedEffect || motion.intent || '',
+      technique: parsed?.technique || motion.technique || '',
+      status: parsed?.status || '示意',
+      source: parsed?.source || { kind: 'text', note: motion.sourceRef || `本机持久收录（${id}）` },
+      displayScope: parsed?.displayScope || `仅本机留存（${motion.rights || 'local-only'}）`,
+      materials: parsed?.materials || `按下方 ${vars.length} 个变量准备对应自有素材。`,
+      before: parsed?.before || { label: '剪前', text: motion.before || '' },
+      after: parsed?.after || { label: '剪后', text: motion.after || '' },
+      timelineIntro: parsed?.timelineIntro || '',
+      timeline: parsed?.timeline ?? [],
+      promptIntro: parsed?.promptIntro || '',
+      promptTemplate: parsed?.promptTemplate || motion.prompt?.template || '',
+      variables: parsed?.variables && parsed.variables.length > 0 ? parsed.variables : vars,
+      review: parsed?.review || motion.review || '',
+      testRecord: parsed?.testRecord || motion.verification?.note || '',
+      contributors: [],
+      demos: [],
+      demo: {
+        id,
+        caseId: motion.caseId || id,
+        duration,
+        defaults: { ...(motion.variables ?? {}) },
+        beats: Array.isArray(motion.beats) ? motion.beats : [],
+      },
+      localOnly: true,
+      rights: motion.rights || 'local-only',
+      localMotionPath: motionPath,
+    });
+  }
+  return out;
+}
+
+/**
+ * 加载灵感库全部案例（含本机持久收录库）与可选 Demo 清单（不依赖前端服务在线）。
+ */
+export async function loadLibrary(explicitPath, options = {}) {
   const located = locateLibrary(explicitPath);
   if (!located) {
     throw new Error(
@@ -360,12 +456,30 @@ export async function loadLibrary(explicitPath) {
       manifest = null;
     }
   }
-  const cases = tools.attachDemoManifest(baseRecords, manifest);
+  const repoCases = tools.attachDemoManifest(baseRecords, manifest);
+  const cases = [...repoCases];
+  const seen = new Set(cases.map((c) => c.id));
+  const localCases = loadLocalStoreCases({
+    localStoreDir: options.localStoreDir ?? null,
+    parseCaseFileFn: tools.parseCaseFile ?? fallbackParseCaseFile,
+    baseOrderStart: cases.length + 1,
+  });
+  let localCaseCount = 0;
+  for (const lc of localCases) {
+    if (!seen.has(lc.id)) {
+      seen.add(lc.id);
+      cases.push(lc);
+      localCaseCount++;
+    }
+  }
+
   return {
     root,
     source: located.source,
     parserSource: tools.source,
     cases,
+    repoCaseCount: repoCases.length,
+    localCaseCount,
     resolvePrompt: tools.resolvePrompt,
     extractVariableNames: tools.extractVariableNames,
   };

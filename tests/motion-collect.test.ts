@@ -43,7 +43,12 @@ function asRecord(value: unknown): Record<string, unknown> {
 
 async function runCli(args: string[], options: CliRunOptions = {}): Promise<CliRunResult> {
   const cwd = options.cwd ?? tmpdir();
-  const env: NodeJS.ProcessEnv = { ...process.env, ...(options.env ?? {}) };
+  const isolatedStore = join(tmpdir(), `mc-test-isolated-store-${process.pid}`);
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    VIBE_MOTION_LOCAL_STORE: isolatedStore,
+    ...(options.env ?? {}),
+  };
   try {
     const { stdout, stderr } = await execFileAsync(process.execPath, [CLI_PATH, ...args], {
       cwd,
@@ -257,7 +262,7 @@ test('本地新片（无历史提示词、caseId=null）：抽帧核验、收录
     );
 
     const run1 = await runCli(
-      ['collect', '--video', rawVideo, '--meta-file', metaPath, '--out', outRoot, '--no-orca', '--json'],
+      ['collect', '--local-only', '--video', rawVideo, '--meta-file', metaPath, '--out', outRoot, '--no-orca', '--json'],
       { cwd: work },
     );
     assert.equal(run1.code, 0, run1.stderr || run1.stdout);
@@ -296,7 +301,7 @@ test('本地新片（无历史提示词、caseId=null）：抽帧核验、收录
 
     // 3. 重复收录同一作品：严格幂等去重，不重复生成新目录
     const run2 = await runCli(
-      ['collect', '--video', rawVideo, '--meta-file', metaPath, '--out', outRoot, '--no-orca', '--json'],
+      ['collect', '--local-only', '--video', rawVideo, '--meta-file', metaPath, '--out', outRoot, '--no-orca', '--json'],
       { cwd: work },
     );
     assert.equal(run2.code, 0);
@@ -370,6 +375,7 @@ test('读取 impl-motion 输出的 motion.json（已知案例 diagonal-dual-comp
     const res1 = await runCli(
       [
         'collect',
+        '--local-only',
         '--from-motion',
         upstreamPath,
         '--out',
@@ -399,6 +405,7 @@ test('读取 impl-motion 输出的 motion.json（已知案例 diagonal-dual-comp
     const res1Dup = await runCli(
       [
         'collect',
+        '--local-only',
         '--from-motion',
         upstreamPath,
         '--out',
@@ -419,6 +426,7 @@ test('读取 impl-motion 输出的 motion.json（已知案例 diagonal-dual-comp
     const resTrim = await runCli(
       [
         'collect',
+        '--local-only',
         '--from-motion',
         String(res1Json.motionPath),
         '--start',
@@ -464,7 +472,7 @@ test('失败边界：时间越界、原提示词缺失冒充原文、越权路�
     ];
     for (const [label, args] of invalidRanges) {
       const r = await runCli(
-        ['collect', '--video', DIAGONAL_DEMO, ...args, '--out', outRoot, '--no-orca', '--json'],
+        ['collect', '--local-only', '--video', DIAGONAL_DEMO, ...args, '--out', outRoot, '--no-orca', '--json'],
         { cwd: work },
       );
       assert.notEqual(r.code, 0, `${label} 应报错拦截`);
@@ -475,6 +483,7 @@ test('失败边界：时间越界、原提示词缺失冒充原文、越权路�
     const forged = await runCli(
       [
         'collect',
+        '--local-only',
         '--video',
         DIAGONAL_DEMO,
         '--prompt-origin',
@@ -568,6 +577,7 @@ test('Orca handoff：支持 dry-run、mock 模拟发送与无 Orca 离线回退�
     const col = await runCli(
       [
         'collect',
+        '--local-only',
         '--video',
         DIAGONAL_DEMO,
         '--case-id',

@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { loadLocalStoreCaseRecords, resolveLocalStoreDir } from './local-store.mjs';
 import { extractVariableNames } from './motion-schema.mjs';
 import { listOrcaRepos } from './orca.mjs';
 
@@ -180,8 +181,8 @@ function parseCaseFileFallback(fileName, markdown, order) {
   };
 }
 
-/** 读取本地灵感库全部案例，优先复用仓库 scripts/cases.ts。 */
-export async function loadLibraryCases(libraryPath) {
+/** 读取本地灵感库全部案例（含本机持久收录库），优先复用仓库 scripts/cases.ts。 */
+export async function loadLibraryCases(libraryPath, { localStoreDir = null, includeLocalStore = true } = {}) {
   const absLib = resolve(libraryPath);
   const readmePath = join(absLib, 'README.md');
   const examplesDir = join(absLib, 'examples');
@@ -204,6 +205,10 @@ export async function loadLibraryCases(libraryPath) {
     }
   }
 
+  let repoCases = null;
+  let parserSource = 'builtin-fallback';
+  let parseCaseFn = parseCaseFileFallback;
+
   const casesModulePath = join(absLib, 'scripts', 'cases.ts');
   if (existsSync(casesModulePath)) {
     try {
@@ -213,31 +218,58 @@ export async function loadLibraryCases(libraryPath) {
         if (typeof mod.attachDemoManifest === 'function' && manifest) {
           records = mod.attachDemoManifest(records, manifest);
         }
-        return { cases: records, parserSource: 'repo-cases-ts' };
+        repoCases = records;
+        parserSource = 'repo-cases-ts';
+        if (typeof mod.parseCaseFile === 'function') {
+          parseCaseFn = mod.parseCaseFile;
+        }
       }
     } catch {
       // 回退到内置解析器
     }
   }
 
-  const ordered = [];
-  const linkRe = /\]\(examples\/([A-Za-z0-9_-]+)\.md\)/g;
-  let m;
-  while ((m = linkRe.exec(readme))) {
-    if (!ordered.includes(m[1])) ordered.push(m[1]);
+  if (!repoCases) {
+    const ordered = [];
+    const linkRe = /\]\(examples\/([A-Za-z0-9_-]+)\.md\)/g;
+    let m;
+    while ((m = linkRe.exec(readme))) {
+      if (!ordered.includes(m[1])) ordered.push(m[1]);
+    }
+    const byId = new Map(files.map((f) => [f.name.replace(/\.md$/i, ''), f.content]));
+    const records = [];
+    let order = 1;
+    for (const id of ordered) {
+      if (!byId.has(id)) continue;
+      records.push(parseCaseFileFallback(`${id}.md`, byId.get(id), order++));
+      byId.delete(id);
+    }
+    for (const id of [...byId.keys()].sort()) {
+      records.push(parseCaseFileFallback(`${id}.md`, byId.get(id), order++));
+    }
+    repoCases = records;
   }
-  const byId = new Map(files.map((f) => [f.name.replace(/\.md$/i, ''), f.content]));
-  const records = [];
-  let order = 1;
-  for (const id of ordered) {
-    if (!byId.has(id)) continue;
-    records.push(parseCaseFileFallback(`${id}.md`, byId.get(id), order++));
-    byId.delete(id);
+
+  let localCount = 0;
+  const mergedCases = [...repoCases];
+  if (includeLocalStore) {
+    const storeRoot = resolveLocalStoreDir({ explicitDir: localStoreDir });
+    const localCases = loadLocalStoreCaseRecords({
+      localStoreDir: storeRoot,
+      parseCaseFileFn: parseCaseFn,
+      baseOrderStart: mergedCases.length + 1,
+    });
+    const seen = new Set(mergedCases.map((c) => c.id));
+    for (const lc of localCases) {
+      if (!seen.has(lc.id)) {
+        seen.add(lc.id);
+        mergedCases.push(lc);
+        localCount++;
+      }
+    }
   }
-  for (const id of [...byId.keys()].sort()) {
-    records.push(parseCaseFileFallback(`${id}.md`, byId.get(id), order++));
-  }
-  return { cases: records, parserSource: 'builtin-fallback' };
+
+  return { cases: mergedCases, repoCount: repoCases.length, localCount, parserSource };
 }
 
 /** 按关键词或精确 caseId 匹配既有案例。 */
