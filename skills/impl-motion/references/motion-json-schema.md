@@ -44,9 +44,11 @@
 | `intent` | `string` | 本次剪辑要解决的问题或达成的视觉/叙事效果。 |
 | `video` | `string` | 实际视频路径，**严格相对于 `motion.json` 所在目录**（如 `"output.mp4"`）。 |
 | `start` / `end` | `number` | 片段在 `video` 中的起止秒数（`start >= 0`，`end > start`）。 |
-| `prompt.original` | `string \| null` | 真实使用过的提示词原文；无真实原文时为 `null`。`impl-motion` 生成时写入实际替换后的使用提示词。 |
+| `prompt.original` | `string \| null` | 仅限真实历史提示词原文或本次通过 `--prompt` 显式提供的独立指令；基于案例/上游推导模板展开且无独立原文时**必须为 `null`**，绝不把模板展开文本冒充原工程实录。 |
 | `prompt.template` | `string` | 支持 `{{变量}}` 占位符的可复用模板。 |
-| `prompt.origin` | `"recorded" \| "derived" \| "original"` | `recorded`（真实执行记录）、`derived`（据参考推导）、`original`（本次原创编写）。 |
+| `prompt.origin` | `"recorded" \| "derived" \| "original"` | `recorded`（保留自原工程真实历史记录）、`derived`（基于参考或模板推导，`original` 必为 `null`）、`original`（本次显式提供的独立指令）。 |
+| `prompt.rendered` | `string`（可选） | 本次渲染将 `prompt.template` 按当前 `variables` 展开后的文本，与 `prompt.original` 严格区分。 |
+| `prompt.upstream` | `{ parentId, origin, hasOriginal }`（可选） | 衍生自上游 `motion.json` 时标明上游记录的来源与是否含原始提示词，与本次 `currentRunSource` 区分。 |
 | `variables` | `Record<string, string>` | 可替换变量字典。 |
 | `beats` | `{ at: number, action: string }[]` | 节拍切点列表，`at` 为**相对片段起点 `start` 的秒数**，按升序排列。 |
 | `assets` | `{ role: string, path: string }[]` | 配套文件列表，所有 `path` 严格相对于 `motion.json` 所在目录。 |

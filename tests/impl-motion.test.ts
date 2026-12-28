@@ -424,9 +424,18 @@ test('端到端实测（外部干净工程）：斜对角双窗对比、输入�
     assert.equal(derivedJson.motion.caseId, null);
     assert.equal(derivedJson.motion.parentId, 'custom-rhythm-01');
     assert.notEqual(derivedJson.motion.id, 'custom-rhythm-01');
-    assert.equal(derivedJson.motion.prompt.origin, 'recorded');
-    assert.match(derivedJson.motion.prompt.original, /本次真实实测素材/);
-    assert.match(derivedJson.motion.prompt.original, /三拍切换准确可读/);
+    // 上游为 derived 且 original=null，严禁把模板展开文本冒充 recorded 历史实录
+    assert.equal(derivedJson.motion.prompt.origin, 'derived');
+    assert.equal(derivedJson.motion.prompt.original, null);
+    assert.match(derivedJson.motion.prompt.rendered, /本次真实实测素材/);
+    assert.match(derivedJson.motion.prompt.rendered, /三拍切换准确可读/);
+    assert.deepEqual(derivedJson.motion.prompt.upstream, {
+      parentId: 'custom-rhythm-01',
+      origin: 'derived',
+      hasOriginal: false,
+    });
+    assert.equal(derivedJson.report.video.frameCount, 144);
+    assert.equal(derivedJson.report.video.duration, 4.8);
     assert.equal(derivedJson.motion.beats.length, 3);
     assert.deepEqual(derivedJson.motion.customMeta, { pacing: 'tri-beat' });
     assert.equal(derivedJson.report.video.fullDecodePassed, true);
@@ -546,19 +555,29 @@ test('端到端实测（外部干净工程）：斜对角双窗对比、输入�
       const implJson = JSON.parse(implRes.stdout);
       assert.equal(implJson.ok, true);
       assert.equal(implJson.motion.parentId, 'collect-pkg-dual-01');
-      // 校验陈旧字段未被错误继承，且 beat.action 中旧变量已同步替换为新值
+      // 校验陈旧字段未被错误继承，提示词保持 derived/original=null，且 beat.action 中旧变量已同步替换
       assert.equal(implJson.motion.sourceRef, undefined);
-      assert.equal(implJson.motion.promptEvidence, undefined);
       assert.equal(implJson.motion.verification, undefined);
+      assert.equal(implJson.motion.prompt.origin, 'derived');
+      assert.equal(implJson.motion.prompt.original, null);
+      assert.match(implJson.motion.prompt.rendered, /滑块横移/);
+      assert.match(implJson.motion.promptEvidence, /prompt\.original 为 null/);
       assert.match(implJson.motion.beats[1].action, /滑块横移/);
       assert.doesNotMatch(implJson.motion.beats[1].action, /雨夜回眸过街/);
+      // 缺位置默认使用 window 整窗强调，定格节拍文案与实际效果一致
+      assert.equal(implJson.motion.renderHint.focusMode, 'window');
+      assert.equal(implJson.motion.renderHint.focusBoxes, null);
+      assert.doesNotMatch(implJson.motion.beats[2].action, /方框|圈出/);
 
-      // rerender 替换 clipB 后仍保留 parentId
+      // rerender 替换 clipB 后仍保留 parentId 与 derived 提示词来源语义
       await execFileAsync(process.execPath, [join(outImpl, 'rerender.mjs'), '--clip-b', clipBAlt], {
         cwd: workDir,
       });
       const rerenderedMotion = JSON.parse(readFileSync(join(outImpl, 'motion.json'), 'utf8'));
       assert.equal(rerenderedMotion.parentId, 'collect-pkg-dual-01');
+      assert.equal(rerenderedMotion.prompt.origin, 'derived');
+      assert.equal(rerenderedMotion.prompt.original, null);
+      assert.match(rerenderedMotion.prompt.rendered, /滑块横移/);
 
       // 交给 motion-collect collect --from-motion 回读 + strict 校验 + 重复收录去重
       const collectOut = join(workDir, 'roundtrip-collected');
@@ -586,6 +605,13 @@ test('端到端实测（外部干净工程）：斜对角双窗对比、输入�
       assert.equal(col1.deduplicated, false);
       assert.equal(col1.caseId, 'diagonal-dual-compare');
       assert.equal(col1.parentId, rerenderedMotion.id);
+      const col1Motion = JSON.parse(readFileSync(col1.motionPath, 'utf8'));
+      assert.equal(col1Motion.prompt.origin, 'derived');
+      assert.equal(col1Motion.prompt.original, null);
+      assert.match(col1Motion.prompt.rendered, /滑块横移/);
+      const col1Draft = readFileSync(col1.caseDraftPath, 'utf8');
+      assert.match(col1Draft, /原工程无历史提示词记录/);
+      assert.doesNotMatch(col1Draft, /保留自原工程历史提示词/);
 
       const strictVal = JSON.parse(
         (
@@ -625,6 +651,293 @@ test('端到端实测（外部干净工程）：斜对角双窗对比、输入�
       assert.equal(col2.deduplicated, true);
       assert.equal(col2.id, col1.id);
     }
+  } finally {
+    rmSync(workDir, { recursive: true, force: true });
+  }
+});
+
+test('提示词来源三分支（真实历史 / 推导无原文 / 显式新指令）、定格关注区策略与跨代精确帧数不丢帧', async () => {
+  const workDir = mkdtempSync(join(tmpdir(), 'impl-motion-prov-frames-'));
+  const collectCli = join(REPO_ROOT, 'skills', 'motion-collect', 'scripts', 'motion-collect.mjs');
+  try {
+    const rawDir = join(workDir, 'raw');
+    mkdirSync(rawDir, { recursive: true });
+    const clipA = join(rawDir, 'sim-a.mp4');
+    const clipB = join(rawDir, 'sim-b.mp4');
+    const clipBAlt = join(rawDir, 'sim-b-alt.mp4');
+    await Promise.all([
+      generateTestLandscapeClip(clipA, { color: '0x3b1d14', boxColor: '0xf97316', duration: 5.5 }),
+      generateTestLandscapeClip(clipB, { color: '0x0f2b3c', boxColor: '0x38bdf8', duration: 5.5 }),
+      generateTestLandscapeClip(clipBAlt, { color: '0x1e293b', boxColor: '0x34d399', duration: 5.5 }),
+    ]);
+
+    // 1. --focus-mode box 缺少坐标时报错（绝不盲圈中心）
+    await assert.rejects(() =>
+      execFileAsync(
+        process.execPath,
+        [
+          CLI_PATH,
+          'render',
+          '--library',
+          REPO_ROOT,
+          '--case',
+          'diagonal-dual-compare',
+          '--clip-a',
+          clipA,
+          '--clip-b',
+          clipB,
+          '--focus-mode',
+          'box',
+          '--out',
+          join(workDir, 'bad-focus'),
+        ],
+        { cwd: workDir },
+      ),
+    );
+
+    // 2. 分支 A：上游含真实历史提示词（origin=recorded） -> 生成、换料重渲染、再收录全程忠实保留原文并单列 rendered
+    const recordedUpstream = join(workDir, 'recorded-upstream.json');
+    writeFileSync(
+      recordedUpstream,
+      JSON.stringify(
+        {
+          schemaVersion: 1,
+          id: 'orig-recorded-01',
+          caseId: 'diagonal-dual-compare',
+          title: '历史实录双窗对照',
+          intent: '同步对照两段自制模拟横移轨迹',
+          video: 'clip.mp4',
+          start: 0,
+          end: 6.8,
+          prompt: {
+            original: '原工程历史实录提示词：请把旧版与新版横屏模拟轨迹对齐播放并在 4.6 秒定格对照。',
+            template: '对齐 {{版本A}} 与 {{版本B}} 的 {{同步动作}}，4.6s 定格标出 {{关键差异}}。',
+            origin: 'recorded',
+          },
+          variables: {
+            版本A: '旧模拟',
+            版本B: '新模拟',
+            同步动作: '方块横移',
+            关键差异: '新模拟轨迹更稳',
+          },
+          beats: [
+            { at: 0, action: '双窗就位' },
+            { at: 1.0, action: '对齐方块横移同步播放' },
+            { at: 4.6, action: '峰值定格对照' },
+          ],
+          assets: [],
+          rights: 'local-only',
+          parentId: null,
+        },
+        null,
+        2,
+      ),
+      'utf8',
+    );
+
+    const outRec = join(workDir, 'out-recorded');
+    const recRes = JSON.parse(
+      (
+        await execFileAsync(
+          process.execPath,
+          [
+            CLI_PATH,
+            'render',
+            '--library',
+            REPO_ROOT,
+            '--motion',
+            recordedUpstream,
+            '--clip-a',
+            clipA,
+            '--clip-b',
+            clipB,
+            '--focus-box-a',
+            '0.72,0.20,0.22,0.34',
+            '--focus-box-b',
+            '0.72,0.20,0.22,0.34',
+            '--var',
+            '版本A=模拟组 A',
+            '--var',
+            '版本B=模拟组 B',
+            '--var',
+            '同步动作=模拟目标右移',
+            '--var',
+            '关键差异=自制模拟：B 组更平稳',
+            '--out',
+            outRec,
+          ],
+          { cwd: workDir },
+        )
+      ).stdout,
+    );
+    assert.equal(recRes.ok, true);
+    assert.equal(recRes.report.video.frameCount, 204, '6.8s @ 30fps 必须精确输出 204 帧');
+    assert.equal(recRes.report.video.duration, 6.8);
+    assert.equal(recRes.motion.prompt.origin, 'recorded');
+    assert.equal(
+      recRes.motion.prompt.original,
+      '原工程历史实录提示词：请把旧版与新版横屏模拟轨迹对齐播放并在 4.6 秒定格对照。',
+    );
+    assert.match(recRes.motion.prompt.rendered, /模拟目标右移/);
+    assert.equal(recRes.motion.renderHint.focusMode, 'box');
+    assert.deepEqual(recRes.motion.renderHint.focusBoxes.clipA, { x: 0.72, y: 0.2, w: 0.22, h: 0.34 });
+
+    // 删除 local-sources.json 模拟分享包，直接用 rerender.mjs 换料重渲染：应自动退回 window 整窗强调且保持 recorded 来源与 204 帧
+    rmSync(join(outRec, 'local-sources.json'), { force: true });
+    await execFileAsync(
+      process.execPath,
+      [join(outRec, 'rerender.mjs'), '--clip-a', clipA, '--clip-b', clipBAlt],
+      { cwd: workDir, env: { ...process.env, IMPL_MOTION_CLI: CLI_PATH } },
+    );
+    const recRerendered = JSON.parse(readFileSync(join(outRec, 'motion.json'), 'utf8'));
+    const recRerenderReport = JSON.parse(readFileSync(join(outRec, 'report.json'), 'utf8'));
+    assert.equal(recRerenderReport.video.frameCount, 204);
+    assert.equal(recRerenderReport.video.duration, 6.8);
+    assert.equal(recRerendered.prompt.origin, 'recorded');
+    assert.equal(
+      recRerendered.prompt.original,
+      '原工程历史实录提示词：请把旧版与新版横屏模拟轨迹对齐播放并在 4.6 秒定格对照。',
+    );
+    assert.equal(recRerendered.renderHint.focusMode, 'window', '换料未附新关注区坐标时必须自动退回整窗强调');
+    assert.equal(recRerendered.renderHint.focusBoxes, null);
+
+    // 跨两代再收录 + 再生成验证：6.8s (204 frames) 零丢帧
+    const collectDir = join(workDir, 'collected');
+    const colRec1 = JSON.parse(
+      (
+        await execFileAsync(
+          process.execPath,
+          [collectCli, 'collect', '--library', REPO_ROOT, '--no-orca', '--from-motion', join(outRec, 'motion.json'), '--out', collectDir, '--json'],
+          { cwd: workDir },
+        )
+      ).stdout,
+    );
+    assert.equal(colRec1.ok, true);
+    assert.equal(colRec1.probe.frameCount, 204);
+    assert.equal(colRec1.probe.duration, 6.8);
+    const colRec1Motion = JSON.parse(readFileSync(colRec1.motionPath, 'utf8'));
+    assert.equal(colRec1Motion.end, 6.8);
+    assert.equal(colRec1Motion.prompt.origin, 'recorded');
+    assert.equal(
+      colRec1Motion.prompt.original,
+      '原工程历史实录提示词：请把旧版与新版横屏模拟轨迹对齐播放并在 4.6 秒定格对照。',
+    );
+
+    const outGen2 = join(workDir, 'out-gen2');
+    const gen2Res = JSON.parse(
+      (
+        await execFileAsync(
+          process.execPath,
+          [CLI_PATH, 'render', '--library', REPO_ROOT, '--motion', colRec1.motionPath, '--clip-a', clipA, '--clip-b', clipB, '--out', outGen2],
+          { cwd: workDir },
+        )
+      ).stdout,
+    );
+    assert.equal(gen2Res.report.video.frameCount, 204, '跨代二次复用仍保持 204 帧不丢帧');
+    assert.equal(gen2Res.report.video.duration, 6.8);
+
+    // 3. 分支 C：在 derived 上游基础上显式提供本次独立指令 --prompt，明确区分本次与上游来源
+    const derivedUpstream = join(workDir, 'derived-upstream.json');
+    writeFileSync(
+      derivedUpstream,
+      JSON.stringify(
+        {
+          schemaVersion: 1,
+          id: 'orig-derived-triple',
+          caseId: null,
+          title: '三拍明暗纹理硬切',
+          intent: '用 4.8 秒两次高对比硬切拉开三段节奏',
+          video: 'clip.mp4',
+          start: 0,
+          end: 4.8,
+          prompt: {
+            original: null,
+            template: '按 1.6s 三拍呈现 {{铺垫画面}}、{{高对比核心画面}}、{{收束画面}}。',
+            origin: 'derived',
+          },
+          variables: {
+            铺垫画面: '深蓝底',
+            高对比核心画面: '高反差主体',
+            收束画面: '深青绿尾帧',
+          },
+          beats: [
+            { at: 0, action: '深蓝暗底起手' },
+            { at: 1.6, action: '硬切高对比彩色动态测试画面，拉出最强视觉注意力峰值' },
+            { at: 3.2, action: '切深青绿尾帧收束' },
+          ],
+          assets: [],
+          rights: 'local-only',
+          parentId: null,
+        },
+        null,
+        2,
+      ),
+      'utf8',
+    );
+
+    const outExplicit = join(workDir, 'out-explicit-prompt');
+    const explicitRes = JSON.parse(
+      (
+        await execFileAsync(
+          process.execPath,
+          [
+            CLI_PATH,
+            'render',
+            '--motion',
+            derivedUpstream,
+            '--input',
+            clipA,
+            '--input',
+            clipB,
+            '--input',
+            clipBAlt,
+            '--prompt',
+            '本次独立指令：请按 1.6s 等拍切换三段自制模拟画面，突出节奏反差。',
+            '--var',
+            '铺垫画面=深蓝静场环',
+            '--var',
+            '高对比核心画面=暖红金条峰',
+            '--var',
+            '收束画面=青绿静稳框',
+            '--out',
+            outExplicit,
+          ],
+          { cwd: workDir },
+        )
+      ).stdout,
+    );
+    assert.equal(explicitRes.ok, true);
+    assert.equal(explicitRes.report.video.frameCount, 144, '4.8s @ 30fps 必须精确输出 144 帧');
+    assert.equal(explicitRes.report.video.duration, 4.8);
+    assert.equal(explicitRes.motion.prompt.origin, 'original');
+    assert.equal(
+      explicitRes.motion.prompt.original,
+      '本次独立指令：请按 1.6s 等拍切换三段自制模拟画面，突出节奏反差。',
+    );
+    assert.equal(explicitRes.motion.prompt.currentRunSource, 'explicit-user-prompt');
+    assert.deepEqual(explicitRes.motion.prompt.upstream, {
+      parentId: 'orig-derived-triple',
+      origin: 'derived',
+      hasOriginal: false,
+    });
+
+    // 再收录后检查 case-draft.md 同时标明本次独立指令与上游无历史提示词
+    const colExp = JSON.parse(
+      (
+        await execFileAsync(
+          process.execPath,
+          [collectCli, 'collect', '--library', REPO_ROOT, '--no-orca', '--from-motion', join(outExplicit, 'motion.json'), '--out', collectDir, '--json'],
+          { cwd: workDir },
+        )
+      ).stdout,
+    );
+    assert.equal(colExp.ok, true);
+    assert.equal(colExp.probe.frameCount, 144);
+    assert.equal(colExp.probe.duration, 4.8);
+    const colExpDraft = readFileSync(colExp.caseDraftPath, 'utf8');
+    assert.match(colExpDraft, /本次独立提供的提示词/);
+    assert.match(colExpDraft, /上游记录.*无历史提示词/);
+    assert.doesNotMatch(colExpDraft, /保留自原工程历史提示词/);
   } finally {
     rmSync(workDir, { recursive: true, force: true });
   }

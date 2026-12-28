@@ -286,12 +286,34 @@ function escapeTableCell(text) {
   return String(text ?? '').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ').trim();
 }
 
-function promptOriginLabel(origin, hasOriginal) {
-  if (origin === 'original') return '创作者原始提示词（已保留原文本）';
-  if (origin === 'recorded') return '来自原工程记录并参数化（已保留原提示词）';
-  return hasOriginal
-    ? '结合原工程记录与实看画面推导'
-    : '根据成片画面、切点与工程结构推导（原工程无历史提示词记录，prompt.original 为 null）';
+function promptOriginLabel(prompt) {
+  const origin = prompt?.origin;
+  const hasOriginal = prompt?.original !== null && prompt?.original !== undefined;
+  const upstream = prompt?.upstream && typeof prompt.upstream === 'object' ? prompt.upstream : null;
+  const hasRendered = typeof prompt?.rendered === 'string' && prompt.rendered.trim().length > 0;
+
+  if (origin === 'original') {
+    const upstreamNote = upstream
+      ? upstream.hasOriginal
+        ? `；上游记录（${upstream.parentId ?? '上游'}）另有历史提示词（origin=${upstream.origin ?? 'unknown'}）`
+        : `；上游记录（${upstream.parentId ?? '上游'}）无历史提示词（origin=${upstream.origin ?? 'derived'}）`
+      : '';
+    return `本次独立提供的提示词（已保留原文本${upstreamNote}）`;
+  }
+  if (origin === 'recorded') {
+    const renderedNote =
+      hasRendered && prompt.rendered !== prompt.original
+        ? '；本次渲染展开文本已单独记录于 prompt.rendered'
+        : '';
+    return `来自原工程真实历史提示词记录并参数化（已保留原提示词${renderedNote}）`;
+  }
+  if (hasOriginal) {
+    return '结合原工程记录与实看画面推导';
+  }
+  const renderedNote = hasRendered
+    ? '；本次渲染展开文本仅由模板替换变量得到，非原工程历史提示词实录'
+    : '';
+  return `根据成片画面、切点或模板推导（原工程无历史提示词记录，prompt.original 为 null${renderedNote}）`;
 }
 
 function displayScopeFromRights(rights) {
@@ -317,7 +339,7 @@ function displayScopeFromRights(rights) {
  * - 如实标注提示词来历，不把推导当成原文。
  */
 export function generateCaseDraftMarkdown(record, extras = {}) {
-  const clipDuration = Number((record.end - record.start).toFixed(2));
+  const clipDuration = Number((record.end - record.start).toFixed(3));
   const heading = record.title.includes('：')
     ? record.title.trim()
     : `${record.title.trim()}：${record.intent.trim()}`;
@@ -346,9 +368,9 @@ export function generateCaseDraftMarkdown(record, extras = {}) {
       .join('、')}）暂停回看：观众能否立刻感受到“${record.intent}”？`;
 
   const promptEvidence = extras.promptEvidence
-    ? `；推导依据：${extras.promptEvidence}`
+    ? `；来源依据：${extras.promptEvidence}`
     : '';
-  const originDesc = `${promptOriginLabel(record.prompt.origin, record.prompt.original !== null)}${promptEvidence}`;
+  const originDesc = `${promptOriginLabel(record.prompt)}${promptEvidence}`;
 
   const sortedBeats = [...record.beats].sort((a, b) => a.at - b.at);
   const rows = sortedBeats.map((beat, idx) => {

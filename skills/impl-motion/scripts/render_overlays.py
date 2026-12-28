@@ -100,6 +100,30 @@ def wrap_text(draw, text, font, max_width, max_lines=3):
             out.append(cur)
     if len(out) > max_lines:
         out = out[:max_lines]
+    # 避免中文 1–2 字孤字换行：若可均衡拆分或按标点断开则重排两行
+    if len(out) == 2 and len(out[1]) <= 2 and len(out[0]) >= 6 and len(raw_lines) == 1:
+        full = raw_lines[0]
+        punct_chars = "，,；;、：:·— "
+        best_split = None
+        for idx in range(max(3, len(full) // 3), len(full) - 2):
+            if full[idx] in punct_chars:
+                left = full[: idx + 1].rstrip()
+                right = full[idx + 1 :].lstrip()
+                if len(right) >= 3:
+                    lb = draw.textbbox((0, 0), left, font=font)
+                    rb = draw.textbbox((0, 0), right, font=font)
+                    if lb[2] - lb[0] <= max_width and rb[2] - rb[0] <= max_width:
+                        best_split = (left, right)
+        if best_split is None:
+            mid = (len(full) + 1) // 2
+            left, right = full[:mid], full[mid:]
+            lb = draw.textbbox((0, 0), left, font=font)
+            rb = draw.textbbox((0, 0), right, font=font)
+            if lb[2] - lb[0] <= max_width and rb[2] - rb[0] <= max_width and len(right) >= 3:
+                best_split = (left, right)
+        if best_split is not None:
+            out = [best_split[0], best_split[1]]
+
     if len(out) == max_lines and len("".join(out)) < len("".join(raw_lines)):
         last = out[-1]
         if len(last) > 1:
@@ -349,30 +373,89 @@ def render_diagonal_dual_compare(spec):
             if phase == "freeze":
                 d.rounded_rectangle([tx, ty, tx + tw, ty + th], radius=th / 2, fill=gold)
 
-        # 同时定格阶段：两窗同位高亮核验框
+        # 同时定格阶段：优先按明确提供或实看确认的关注区画框；缺位置时用整窗强调，绝不盲圈中心
         if phase == "freeze":
-            fb = layout["focusBox"]
-            for wx, wy, col, tag in (
-                (layout["winAX"], layout["winAY"], accent_a, "A 对照"),
-                (layout["winBX"], layout["winBY"], accent_b, "B 对比"),
+            focus = spec.get("focus") or {"mode": "window", "boxes": None}
+            focus_mode = focus.get("mode", "window")
+            boxes = focus.get("boxes") or {}
+            win_w = layout["winW"]
+            win_h = layout["winH"]
+            rad = layout["radius"] * s
+
+            for role_key, wx, wy, col, tag in (
+                ("clipA", layout["winAX"], layout["winAY"], accent_a, "A 对照"),
+                ("clipB", layout["winBX"], layout["winBY"], accent_b, "B 对比"),
             ):
-                fx = (wx + layout["winW"] * fb["relX"]) * s
-                fy = (wy + layout["winH"] * fb["relY"]) * s
-                fw = fb["w"] * s
-                fh = fb["h"] * s
-                d.rounded_rectangle([fx, fy, fx + fw, fy + fh], radius=12 * s, outline=col, width=4 * s)
-                draw_pill(
-                    d,
-                    fx + fw / 2,
-                    fy - 30 * s,
-                    tag,
-                    bg=col,
-                    fg=(11, 16, 25, 255),
-                    font=f_badge,
-                    pad_x=10 * s,
-                    pad_y=4 * s,
-                    align="center",
-                )
+                box = boxes.get(role_key) if focus_mode == "box" and isinstance(boxes, dict) else None
+                if isinstance(box, dict):
+                    bx_rel = float(box.get("x", 0.0))
+                    by_rel = float(box.get("y", 0.0))
+                    bw_rel = float(box.get("w", 0.25))
+                    bh_rel = float(box.get("h", 0.35))
+                    fx = (wx + win_w * bx_rel) * s
+                    fy = (wy + win_h * by_rel) * s
+                    fw = max(24 * s, win_w * bw_rel * s)
+                    fh = max(24 * s, win_h * bh_rel * s)
+
+                    # 外描边衬底 + 主色关注区框（清晰醒目且精确落在确认区域）
+                    d.rounded_rectangle(
+                        [fx - 2 * s, fy - 2 * s, fx + fw + 2 * s, fy + fh + 2 * s],
+                        radius=14 * s,
+                        outline=(8, 12, 22, 210),
+                        width=7 * s,
+                    )
+                    d.rounded_rectangle([fx, fy, fx + fw, fy + fh], radius=12 * s, outline=col, width=4 * s)
+
+                    # 标签自动避让窗口上/左右边界，不遮主体、不撞外侧版本标签
+                    pill_y = fy - 32 * s if fy - 36 * s >= wy * s + 6 * s else min(fy + fh + 6 * s, (wy + win_h) * s - 32 * s)
+                    pill_x = max((wx + 48) * s, min((wx + win_w - 48) * s, fx + fw / 2))
+                    draw_pill(
+                        d,
+                        pill_x,
+                        pill_y,
+                        tag,
+                        bg=col,
+                        fg=(11, 16, 25, 255),
+                        font=f_badge,
+                        pad_x=10 * s,
+                        pad_y=4 * s,
+                        align="center",
+                    )
+                else:
+                    # 缺关注区位置时的整窗强调：双层高亮外框 + 四角取景角标 + 窗内定格角标（绝不盲圈中心）
+                    wx_s, wy_s, ww_s, wh_s = wx * s, wy * s, win_w * s, win_h * s
+                    d.rounded_rectangle(
+                        [wx_s - 4 * s, wy_s - 4 * s, wx_s + ww_s + 4 * s, wy_s + wh_s + 4 * s],
+                        radius=rad + 4 * s,
+                        outline=(col[0], col[1], col[2], 96),
+                        width=8 * s,
+                    )
+                    d.rounded_rectangle([wx_s, wy_s, wx_s + ww_s, wy_s + wh_s], radius=rad, outline=gold, width=4 * s)
+                    # 四角 L 形高亮角标（靠近窗口内侧，强调完整 16:9 画面）
+                    clen = 22 * s
+                    inset = 10 * s
+                    cw = 4 * s
+                    x0, y0, x1, y1 = wx_s + inset, wy_s + inset, wx_s + ww_s - inset, wy_s + wh_s - inset
+                    for (px, py, dx, dy) in (
+                        (x0, y0, clen, clen),
+                        (x1, y0, -clen, clen),
+                        (x0, y1, clen, -clen),
+                        (x1, y1, -clen, -clen),
+                    ):
+                        d.line([(px, py), (px + dx, py)], fill=col, width=cw)
+                        d.line([(px, py), (px, py + dy)], fill=col, width=cw)
+                    draw_pill(
+                        d,
+                        wx_s + 16 * s,
+                        wy_s + 14 * s,
+                        f"{tag} · 整窗定格",
+                        bg=(11, 16, 25, 224),
+                        fg=col,
+                        font=f_badge,
+                        pad_x=11 * s,
+                        pad_y=5 * s,
+                        border=col,
+                    )
 
         # 底部总结条
         foot = layout["footer"]
@@ -756,11 +839,30 @@ def render_beat_sequence(spec):
             col = accent if b_i <= idx else (255, 255, 255, 65)
             d.rounded_rectangle([rx, rail_y, rx + seg_w, rail_y + 6 * s], radius=3 * s, fill=col)
 
-        # 底部节拍卡片（自动换行，防溢出）
+        # 底部节拍卡片（优先微调字号单行排版，其次均衡换行，杜绝单字孤行与截断）
         action_text = str(beat.get("caption") or beat.get("action") or "").strip()
-        f_body = load_font(FONT_CANDIDATES_BOLD, 25 * s if w < h else 24 * s)
-        lines = wrap_text(d, action_text, f_body, w * s - pad * 2 - 48 * s, max_lines=2)
-        show_intent = idx == len(beats) - 1 and intent
+        body_max_w = w * s - pad * 2 - 48 * s
+        base_size = 25 * s if w < h else 24 * s
+        min_single_size = 20 * s
+        f_body = load_font(FONT_CANDIDATES_BOLD, base_size)
+        raw_bb = d.textbbox((0, 0), action_text, font=f_body)
+        if raw_bb[2] - raw_bb[0] <= body_max_w:
+            lines = [action_text]
+        else:
+            # 若轻度缩小字号可整行干净容纳，避免 1–2 字掉到第二行
+            fitted_single = False
+            for try_size in range(base_size - 2 * s, min_single_size - 1, -2 * s):
+                f_try = load_font(FONT_CANDIDATES_BOLD, try_size)
+                bb_try = d.textbbox((0, 0), action_text, font=f_try)
+                if bb_try[2] - bb_try[0] <= body_max_w:
+                    f_body = f_try
+                    lines = [action_text]
+                    fitted_single = True
+                    break
+            if not fitted_single:
+                lines = wrap_text(d, action_text, f_body, body_max_w, max_lines=2)
+
+        show_intent = idx == len(beats) - 1 and intent and len(str(intent).strip()) <= 36
         card_h = (58 + len(lines) * 34 + (28 if show_intent else 0)) * s
         card_y = h * s - card_h - 36 * s
 
@@ -780,15 +882,15 @@ def render_beat_sequence(spec):
             line_y += 34 * s
 
         if show_intent:
-            f_intent = load_font(FONT_CANDIDATES_REGULAR, 17 * s)
+            f_intent = fit_font(d, str(intent).strip(), FONT_CANDIDATES_REGULAR, 17 * s, 14 * s, body_max_w)
             draw_text_aligned(
                 d,
                 pad + 24 * s,
                 line_y + 4 * s,
-                intent,
+                str(intent).strip(),
                 font=f_intent,
                 fill=(148, 163, 184, 255),
-                max_width=w * s - pad * 2 - 48 * s,
+                max_width=body_max_w,
             )
 
         img = img.resize((w, h), Image.Resampling.LANCZOS)

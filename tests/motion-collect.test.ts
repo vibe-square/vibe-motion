@@ -286,6 +286,8 @@ test('本地新片（无历史提示词、caseId=null）：抽帧核验、收录
     assert.equal(parsedCase.variables.length, 4);
     assert.ok(parsedCase.timeline.length >= 3);
     assert.ok(!draftMd.includes(work), 'case-draft.md 不得泄露本机绝对路径');
+    assert.match(draftMd, /原工程无历史提示词记录/);
+    assert.doesNotMatch(draftMd, /保留自原工程历史提示词/);
 
     // 验证私有源路径仅保存在 .local/local-provenance.json
     const provenance = asRecord(JSON.parse(readFileSync(String(run1Json.localProvenancePath), 'utf8')));

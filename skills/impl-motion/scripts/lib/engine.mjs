@@ -131,6 +131,82 @@ function toOptionalNumber(v) {
 }
 
 /**
+ * 解析并校验归一化关注区坐标（0–1 范围，格式为 { x, y, w, h } 或 "x,y,w,h" 字符串）。
+ */
+export function normalizeFocusBox(raw) {
+  if (raw === null || raw === undefined || raw === '') return null;
+  let obj = raw;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    if (trimmed.startsWith('{')) {
+      obj = JSON.parse(trimmed);
+    } else {
+      const parts = trimmed.split(',').map((s) => Number(s.trim()));
+      if (parts.length !== 4 || parts.some((n) => !Number.isFinite(n))) {
+        throw new Error(`关注区坐标格式无效（应为 x,y,w,h 归一化数值 0–1）: ${raw}`);
+      }
+      obj = { x: parts[0], y: parts[1], w: parts[2], h: parts[3] };
+    }
+  }
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+    throw new Error('关注区坐标必须是 { x, y, w, h } 对象或 "x,y,w,h" 字符串');
+  }
+  const x = Number(obj.x);
+  const y = Number(obj.y);
+  const w = Number(obj.w);
+  const h = Number(obj.h);
+  if (![x, y, w, h].every((n) => Number.isFinite(n))) {
+    throw new Error('关注区坐标 x, y, w, h 必须为有限数字');
+  }
+  if (x < 0 || x >= 1 || y < 0 || y >= 1 || w <= 0 || h <= 0) {
+    throw new Error(`关注区坐标超出归一化范围 [0, 1]: ${JSON.stringify({ x, y, w, h })}`);
+  }
+  const clampedX = Math.max(0, Math.min(0.95, x));
+  const clampedY = Math.max(0, Math.min(0.95, y));
+  const clampedW = Math.max(0.05, Math.min(1 - clampedX, w));
+  const clampedH = Math.max(0.05, Math.min(1 - clampedY, h));
+  return {
+    x: roundSec(clampedX),
+    y: roundSec(clampedY),
+    w: roundSec(clampedW),
+    h: roundSec(clampedH),
+  };
+}
+
+/**
+ * 决定斜对角双窗定格阶段的强调方式：
+ * - 明确提供关注区坐标时使用 box（跟随已确认区域）；
+ * - 缺位置时绝不盲圈中心，默认采用 window 整窗强调。
+ */
+export function resolveDiagonalFocus({ focusMode = null, focusBox = null, focusBoxA = null, focusBoxB = null } = {}) {
+  const normalizedMode = focusMode ? String(focusMode).trim().toLowerCase() : null;
+  if (normalizedMode && normalizedMode !== 'window' && normalizedMode !== 'box') {
+    throw new Error(`不支持的 --focus-mode: ${focusMode}（可选 window 或 box）`);
+  }
+  const shared = normalizeFocusBox(focusBox);
+  const boxA = normalizeFocusBox(focusBoxA) || shared;
+  const boxB = normalizeFocusBox(focusBoxB) || shared;
+
+  if (normalizedMode === 'window') {
+    return { mode: 'window', boxes: null };
+  }
+  if (boxA || boxB) {
+    return { mode: 'box', boxes: { clipA: boxA || null, clipB: boxB || null } };
+  }
+  if (normalizedMode === 'box') {
+    throw new Error(
+      '--focus-mode box 需要提供实看确认的归一化关注区坐标（--focus-box 或 --focus-box-a / --focus-box-b），缺位置时请使用默认整窗强调 --focus-mode window。',
+    );
+  }
+  return { mode: 'window', boxes: null };
+}
+
+function loopImageInputArgs(pngPath, fps, durationSec) {
+  return ['-framerate', String(fps), '-loop', '1', '-t', String(roundSec(durationSec + 1.0)), '-i', pngPath];
+}
+
+/**
  * 归一化用户输入素材列表，按引擎角色映射并核验文件存在与真实可读性。
  */
 export async function resolveAndValidateInputs(engine, rawInputs = []) {
@@ -286,6 +362,15 @@ export function buildExecutionPlan({
   freezeAt = null,
   enterEnd = null,
   phrases = null,
+  promptOriginal = null,
+  promptOrigin = null,
+  promptTemplate: explicitPromptTemplate = null,
+  promptEvidence: explicitPromptEvidence = null,
+  promptMeta = null,
+  focusMode = null,
+  focusBox = null,
+  focusBoxA = null,
+  focusBoxB = null,
 }) {
   const upstreamRecord = upstream?.record ?? null;
   const caseId = caseRecord?.id ?? upstreamRecord?.caseId ?? null;
@@ -299,9 +384,10 @@ export function buildExecutionPlan({
     ...(variables ?? {}),
   };
 
+  const beatsExplicit = Array.isArray(beats) && beats.length > 0;
   // 合并节拍：本次用户传入 > 上游 motion.json > 案例节拍
   let resolvedBeats;
-  if (Array.isArray(beats) && beats.length > 0) {
+  if (beatsExplicit) {
     resolvedBeats = beats.map((b) => ({
       at: roundSec(b.at),
       action: String(b.action).trim(),
@@ -337,16 +423,132 @@ export function buildExecutionPlan({
     resolvedBeats.unshift({ at: 0, action: '开场就位' });
   }
 
-  // 提示词模板与实际替换
+  // 提示词来源、模板与本次渲染展开文本严格分离（绝不把模板展开文本冒充原工程历史提示词）
   const promptTemplate =
+    (typeof explicitPromptTemplate === 'string' && explicitPromptTemplate.trim()) ||
+    (typeof promptMeta?.template === 'string' && promptMeta.template.trim()) ||
     upstreamRecord?.prompt?.template ||
     caseRecord?.promptTemplate ||
     `基于真实素材按节拍实现「${title || upstreamRecord?.title || '自定义剪辑'}」，突出 {{核心看点}}。`;
 
-  if (!mergedVars['核心看点'] && !caseRecord && !upstreamRecord) {
+  if (!mergedVars['核心看点'] && !caseRecord && !upstreamRecord && !explicitPromptTemplate && !promptMeta?.template) {
     mergedVars['核心看点'] = intent || '节奏清晰与画面重点';
   }
   const resolvedPrompt = resolvePromptFn(promptTemplate, mergedVars);
+
+  const trimmedExplicitOriginal =
+    typeof promptOriginal === 'string' && promptOriginal.trim().length > 0 ? promptOriginal.trim() : null;
+  const trimmedExplicitOrigin =
+    typeof promptOrigin === 'string' && promptOrigin.trim().length > 0 ? promptOrigin.trim() : null;
+  const trimmedExplicitEvidence =
+    typeof explicitPromptEvidence === 'string' && explicitPromptEvidence.trim().length > 0
+      ? explicitPromptEvidence.trim()
+      : null;
+
+  const upstreamPromptSummary = upstreamRecord
+    ? {
+        parentId: upstreamRecord.id,
+        origin: upstreamRecord.prompt?.origin ?? 'derived',
+        hasOriginal: upstreamRecord.prompt?.original !== null && upstreamRecord.prompt?.original !== undefined,
+      }
+    : promptMeta?.upstream && typeof promptMeta.upstream === 'object' && !Array.isArray(promptMeta.upstream)
+      ? promptMeta.upstream
+      : null;
+
+  let finalPromptOriginal = null;
+  let finalPromptOrigin = 'derived';
+  let promptCurrentRunSource = 'auto-template-expansion';
+  let finalPromptEvidence = trimmedExplicitEvidence;
+
+  if (trimmedExplicitOriginal) {
+    // 分支 C：本次显式提供了独立提示词/指令
+    finalPromptOriginal = trimmedExplicitOriginal;
+    finalPromptOrigin = trimmedExplicitOrigin || 'original';
+    if (!['original', 'recorded', 'derived'].includes(finalPromptOrigin)) {
+      throw new Error(`--prompt-origin 必须为 original / recorded / derived，收到: ${finalPromptOrigin}`);
+    }
+    promptCurrentRunSource = 'explicit-user-prompt';
+    if (!finalPromptEvidence) {
+      finalPromptEvidence = upstreamPromptSummary
+        ? `本次渲染显式提供独立指令（origin=${finalPromptOrigin}）；上游记录（${upstreamPromptSummary.parentId}）来源为 origin=${upstreamPromptSummary.origin}（hasOriginal=${String(upstreamPromptSummary.hasOriginal)}）；模板展开文本另存于 prompt.rendered`
+        : `本次渲染显式提供独立指令（origin=${finalPromptOrigin}）；模板展开文本另存于 prompt.rendered`;
+    }
+  } else if (promptMeta && typeof promptMeta === 'object' && !upstreamRecord) {
+    // 重渲染透传分支：严格保留原次渲染的来源语义
+    finalPromptOriginal =
+      typeof promptMeta.original === 'string' && promptMeta.original.trim().length > 0
+        ? promptMeta.original.trim()
+        : null;
+    finalPromptOrigin =
+      trimmedExplicitOrigin ||
+      (typeof promptMeta.origin === 'string' && promptMeta.origin.trim()) ||
+      (finalPromptOriginal ? 'recorded' : 'derived');
+    if (finalPromptOriginal === null && finalPromptOrigin !== 'derived') {
+      throw new Error(`prompt.original 为 null 时，prompt.origin 不能设为 "${finalPromptOrigin}"`);
+    }
+    promptCurrentRunSource =
+      (typeof promptMeta.currentRunSource === 'string' && promptMeta.currentRunSource.trim()) ||
+      (finalPromptOriginal ? 'inherited-upstream-original' : 'template-expansion');
+    if (!finalPromptEvidence) {
+      finalPromptEvidence =
+        (typeof promptMeta.evidence === 'string' && promptMeta.evidence.trim()) ||
+        (finalPromptOriginal
+          ? `沿用已记录提示词（origin=${finalPromptOrigin}），本次重渲染按当前变量展开模板（详见 prompt.rendered）`
+          : '沿用推导模板按本次变量重渲染（详见 prompt.rendered），原工程无历史提示词实录（prompt.original 为 null）');
+    }
+  } else if (upstreamRecord) {
+    const upOrig =
+      typeof upstreamRecord.prompt?.original === 'string' && upstreamRecord.prompt.original.trim().length > 0
+        ? upstreamRecord.prompt.original.trim()
+        : null;
+    const upOrigin = upstreamRecord.prompt?.origin || (upOrig ? 'recorded' : 'derived');
+
+    if (upOrig && upOrigin !== 'derived') {
+      // 分支 A：上游存在真实历史提示词 -> 忠实保留原文本，展开文本单列于 prompt.rendered
+      finalPromptOriginal = upOrig;
+      finalPromptOrigin = trimmedExplicitOrigin || upOrigin;
+      promptCurrentRunSource = 'inherited-upstream-original';
+      if (!finalPromptEvidence) {
+        finalPromptEvidence = `沿用上游记录（${upstreamRecord.id}）真实历史提示词原文（origin=${finalPromptOrigin}），本次渲染按当前变量展开模板（详见 prompt.rendered）`;
+      }
+    } else {
+      // 分支 B：上游为无历史提示词推导记录 -> 严禁把模板展开文本冒充原工程实录
+      if (trimmedExplicitOrigin && trimmedExplicitOrigin !== 'derived') {
+        throw new Error(
+          `上游无历史提示词且本次未通过 --prompt 提供独立指令，prompt.origin 不能设为 "${trimmedExplicitOrigin}"`,
+        );
+      }
+      finalPromptOriginal = null;
+      finalPromptOrigin = 'derived';
+      promptCurrentRunSource = 'upstream-derived-template-expansion';
+      if (!finalPromptEvidence) {
+        finalPromptEvidence = `沿用上游记录（${upstreamRecord.id}）推导模板并按本次变量展开渲染（详见 prompt.rendered）；上游与本次均无原工程历史提示词实录（prompt.original 为 null）`;
+      }
+    }
+  } else if (caseRecord) {
+    // 灵感库案例模板展开（无独立原工程历史提示词）
+    if (trimmedExplicitOrigin && trimmedExplicitOrigin !== 'derived') {
+      throw new Error(
+        `基于案例模板展开且未通过 --prompt 提供独立指令时，prompt.origin 不能设为 "${trimmedExplicitOrigin}"`,
+      );
+    }
+    finalPromptOriginal = null;
+    finalPromptOrigin = 'derived';
+    promptCurrentRunSource = 'case-template-expansion';
+    if (!finalPromptEvidence) {
+      finalPromptEvidence = `基于灵感库案例（${caseRecord.id}）参数化模板按本次变量展开渲染（详见 prompt.rendered），无独立原工程历史提示词实录（prompt.original 为 null）`;
+    }
+  } else {
+    if (trimmedExplicitOrigin && trimmedExplicitOrigin !== 'derived') {
+      throw new Error(`未通过 --prompt 提供独立指令时，prompt.origin 不能设为 "${trimmedExplicitOrigin}"`);
+    }
+    finalPromptOriginal = null;
+    finalPromptOrigin = 'derived';
+    promptCurrentRunSource = 'auto-template-expansion';
+    if (!finalPromptEvidence) {
+      finalPromptEvidence = '基于默认节拍模板按本次变量展开渲染（详见 prompt.rendered），无独立历史提示词实录（prompt.original 为 null）';
+    }
+  }
 
   // 目标时长：显式指定 > 上游区间时长 > 案例时长 > 真实素材时长（限制在合理范围内）
   const upstreamDur =
@@ -369,7 +571,9 @@ export function buildExecutionPlan({
       targetDuration = Math.min(Math.max(minInputDur, 3.0), 12.0);
     }
   }
-  targetDuration = roundSec(targetDuration);
+  const safeFps = Math.max(15, Math.min(60, Math.round(Number(fps) || 30)));
+  const targetFrames = Math.max(1, Math.round(targetDuration * safeFps));
+  targetDuration = roundSec(targetFrames / safeFps);
 
   const finalTitle =
     title ||
@@ -395,6 +599,12 @@ export function buildExecutionPlan({
 
   const resolvedParentId = upstreamRecord ? upstreamRecord.id : (parentId ? String(parentId).trim() : null);
 
+  // 斜对角双窗定格关注区：绝不盲目继承上游坐标或硬编码中心，缺位置默认 window 整窗强调
+  const diagonalFocus =
+    engine === 'diagonal-dual-compare'
+      ? resolveDiagonalFocus({ focusMode, focusBox, focusBoxA, focusBoxB })
+      : null;
+
   return {
     id: newId,
     caseId,
@@ -403,16 +613,24 @@ export function buildExecutionPlan({
     title: finalTitle,
     intent: finalIntent,
     aspect: aspectInfo,
-    fps: Math.max(15, Math.min(60, Math.round(Number(fps) || 30))),
+    fps: safeFps,
     duration: targetDuration,
+    targetFrames,
     audioMode,
     rights,
     variables: mergedVars,
     beats: resolvedBeats,
+    beatsExplicit,
     promptTemplate,
+    promptOriginal: finalPromptOriginal,
+    promptRendered: resolvedPrompt.text,
     promptUsed: resolvedPrompt.text,
     promptUnresolvedVars: resolvedPrompt.remaining,
-    promptOrigin: caseRecord || upstreamRecord ? 'recorded' : 'original',
+    promptOrigin: finalPromptOrigin,
+    promptCurrentRunSource,
+    promptUpstream: upstreamPromptSummary,
+    promptEvidence: finalPromptEvidence,
+    focus: diagonalFocus,
     segments: Array.isArray(segments) ? segments : null,
     freezeAt: toOptionalNumber(freezeAt),
     enterEnd: toOptionalNumber(enterEnd),
@@ -512,12 +730,6 @@ function computeDiagonalLayout(width, height) {
         trackW,
         trackH,
       },
-      focusBox: {
-        relX: 0.34,
-        relY: 0.28,
-        w: Math.round(winW * 0.32),
-        h: Math.round(winH * 0.44),
-      },
       footer: {
         x: Math.round(28 * sx),
         y: Math.round(1086 * sy),
@@ -559,12 +771,6 @@ function computeDiagonalLayout(width, height) {
       maxW: winBX - padX - Math.round(32 * sx),
     },
     syncBar: null,
-    focusBox: {
-      relX: 0.34,
-      relY: 0.28,
-      w: Math.round(winW * 0.32),
-      h: Math.round(winH * 0.44),
-    },
     footer: {
       x: padX,
       y: Math.round(594 * sy),
@@ -645,7 +851,10 @@ async function renderWithEngine(plan, inputs, outDir) {
   const outputMp4 = join(outDir, 'output.mp4');
   const { width: W, height: H } = plan.aspect;
   const fps = plan.fps;
-  const duration = plan.duration;
+  let totalFrames = Math.max(1, Number(plan.targetFrames) || Math.round(plan.duration * fps));
+  let duration = roundSec(totalFrames / fps);
+  plan.duration = duration;
+  plan.targetFrames = totalFrames;
 
   let ffmpegInputs = [];
   let filterParts = [];
@@ -657,6 +866,7 @@ async function renderWithEngine(plan, inputs, outDir) {
     const clipA = inputs[0];
     const clipB = inputs[1];
     const layout = computeDiagonalLayout(W, H);
+    const focus = plan.focus || { mode: 'window', boxes: null };
 
     const enterEnd = roundSec(plan.enterEnd ?? Math.min(1.0, duration * 0.16));
     const defaultFreezeAt = plan.beats[2]?.at && plan.beats[2].at > enterEnd + 0.8 && plan.beats[2].at < duration - 0.5
@@ -667,8 +877,8 @@ async function renderWithEngine(plan, inputs, outDir) {
 
     const playDurA = roundSec(Math.min(syncDuration, Math.max(0.2, clipA.probe.duration - clipA.start)));
     const playDurB = roundSec(Math.min(syncDuration, Math.max(0.2, clipB.probe.duration - clipB.start)));
-    const stopPadA = roundSec(Math.max(0.5, duration - enterEnd - playDurA + 0.5));
-    const stopPadB = roundSec(Math.max(0.5, duration - enterEnd - playDurB + 0.5));
+    const stopPadA = roundSec(Math.max(0.5, duration - enterEnd - playDurA + 1.0));
+    const stopPadB = roundSec(Math.max(0.5, duration - enterEnd - playDurB + 1.0));
 
     overlaySpec = {
       engine: 'diagonal-dual-compare',
@@ -676,6 +886,7 @@ async function renderWithEngine(plan, inputs, outDir) {
       height: H,
       outDir: overlaysDir,
       layout,
+      focus,
       syncDuration,
       variables: plan.variables,
       accentA: '#fb7185',
@@ -691,10 +902,10 @@ async function renderWithEngine(plan, inputs, outDir) {
     ffmpegInputs = [
       '-i', clipA.path,
       '-i', clipB.path,
-      '-loop', '1', '-t', String(duration), '-i', maskPath,
-      '-loop', '1', '-t', String(duration), '-i', hudEnter,
-      '-loop', '1', '-t', String(duration), '-i', hudSync,
-      '-loop', '1', '-t', String(duration), '-i', hudFreeze,
+      ...loopImageInputArgs(maskPath, fps, duration),
+      ...loopImageInputArgs(hudEnter, fps, duration),
+      ...loopImageInputArgs(hudSync, fps, duration),
+      ...loopImageInputArgs(hudFreeze, fps, duration),
     ];
 
     // 暗色模糊真实背景 + 两扇完整 16:9 圆角窗口（滑入 -> 同起点同步播放 -> 峰值同时定格）
@@ -703,15 +914,15 @@ async function renderWithEngine(plan, inputs, outDir) {
     const bxExpr = `if(lt(t,${enterEnd}),${layout.winBX + slideDist}-${slideDist}*(1-pow(1-t/${enterEnd},3)),${layout.winBX})`;
 
     filterParts = [
-      // 背景取自真实素材模糊压暗，避免无关静态假底
-      `[0:v]trim=start=${clipA.start}:duration=0.12,setpts=PTS-STARTPTS,scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},boxblur=24:4,drawbox=x=0:y=0:w=${W}:h=${H}:color=#080c16@0.78:t=fill,loop=-1:size=1:start=0,fps=${fps},trim=duration=${duration},setpts=PTS-STARTPTS,format=rgba[bg]`,
+      // 背景取自真实素材模糊压暗，避免无关静态假底；按精确整数帧数截断避免跨代丢帧
+      `[0:v]trim=start=${clipA.start}:duration=0.12,setpts=PTS-STARTPTS,scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},boxblur=24:4,drawbox=x=0:y=0:w=${W}:h=${H}:color=#080c16@0.78:t=fill,loop=-1:size=1:start=0,fps=${fps},trim=end_frame=${totalFrames},setpts=PTS-STARTPTS,format=rgba[bg]`,
       // 圆角蒙版两份
       `[2:v]fps=${fps},format=gray,split=2[ma][mb]`,
       // 窗口 A：完整 16:9 无裁切 -> 入场停首帧 -> 同起点播 syncDuration -> 峰值定格
-      `[0:v]trim=start=${clipA.start}:duration=${playDurA},setpts=PTS-STARTPTS,fps=${fps},scale=${layout.winW}:${layout.winH}:force_original_aspect_ratio=decrease,pad=${layout.winW}:${layout.winH}:(ow-iw)/2:(oh-ih)/2:color=#0b1019,tpad=start_mode=clone:start_duration=${enterEnd}:stop_mode=clone:stop_duration=${stopPadA},trim=duration=${duration},setpts=PTS-STARTPTS,format=rgba[va0]`,
+      `[0:v]trim=start=${clipA.start}:duration=${playDurA},setpts=PTS-STARTPTS,fps=${fps},scale=${layout.winW}:${layout.winH}:force_original_aspect_ratio=decrease,pad=${layout.winW}:${layout.winH}:(ow-iw)/2:(oh-ih)/2:color=#0b1019,tpad=start_mode=clone:start_duration=${enterEnd}:stop_mode=clone:stop_duration=${stopPadA},trim=end_frame=${totalFrames},setpts=PTS-STARTPTS,format=rgba[va0]`,
       `[va0][ma]alphamerge[va]`,
       // 窗口 B：完整 16:9 无裁切 -> 入场停首帧 -> 同起点播 syncDuration -> 峰值同时定格
-      `[1:v]trim=start=${clipB.start}:duration=${playDurB},setpts=PTS-STARTPTS,fps=${fps},scale=${layout.winW}:${layout.winH}:force_original_aspect_ratio=decrease,pad=${layout.winW}:${layout.winH}:(ow-iw)/2:(oh-ih)/2:color=#0b1019,tpad=start_mode=clone:start_duration=${enterEnd}:stop_mode=clone:stop_duration=${stopPadB},trim=duration=${duration},setpts=PTS-STARTPTS,format=rgba[vb0]`,
+      `[1:v]trim=start=${clipB.start}:duration=${playDurB},setpts=PTS-STARTPTS,fps=${fps},scale=${layout.winW}:${layout.winH}:force_original_aspect_ratio=decrease,pad=${layout.winW}:${layout.winH}:(ow-iw)/2:(oh-ih)/2:color=#0b1019,tpad=start_mode=clone:start_duration=${enterEnd}:stop_mode=clone:stop_duration=${stopPadB},trim=end_frame=${totalFrames},setpts=PTS-STARTPTS,format=rgba[vb0]`,
       `[vb0][mb]alphamerge[vb]`,
       // 合成双窗
       `[bg][va]overlay=x='${axExpr}':y=${layout.winAY}:shortest=1[s1]`,
@@ -724,9 +935,10 @@ async function renderWithEngine(plan, inputs, outDir) {
 
     if (layout.syncBar) {
       const sb = layout.syncBar;
+      const barDur = roundSec(duration + 0.5);
       filterParts.push(
-        `color=c=black@0.0:s=${sb.trackW}x${sb.trackH}:r=${fps}:d=${duration},format=rgba[tr_bg]`,
-        `color=c=#34d399:s=${sb.trackW}x${sb.trackH}:r=${fps}:d=${duration},format=rgba[tr_fill]`,
+        `color=c=black@0.0:s=${sb.trackW}x${sb.trackH}:r=${fps}:d=${barDur},format=rgba[tr_bg]`,
+        `color=c=#34d399:s=${sb.trackW}x${sb.trackH}:r=${fps}:d=${barDur},format=rgba[tr_fill]`,
         `[tr_bg][tr_fill]overlay=x='-w+w*min(1,max(0,(t-${enterEnd})/${syncDuration}))':y=0:shortest=1[tr_bar]`,
         `[s5][tr_bar]overlay=x=${sb.trackX}:y=${sb.trackY}:enable='gte(t,${enterEnd})*lt(t,${freezeAt})':shortest=1,format=yuv420p[vout]`,
       );
@@ -739,11 +951,27 @@ async function renderWithEngine(plan, inputs, outDir) {
       filterParts.push(audioSpec.filter);
     }
 
-    // 同步更新节拍时间以匹配真实渲染时间码
+    // 同步更新节拍时间与文案，确保与实际定格强调方式（整窗强调 vs 已确认关注区框选）完全一致
+    const rawBeat2Action = plan.beats[2]?.action || '';
+    let beat2Action;
+    if (plan.beatsExplicit && rawBeat2Action) {
+      beat2Action = rawBeat2Action;
+    } else if (focus.mode === 'box') {
+      beat2Action =
+        rawBeat2Action && !/同位方框/.test(rawBeat2Action)
+          ? rawBeat2Action
+          : '动作峰值帧双窗同时定格，按已确认关注区框选对照差异并亮出结论';
+    } else {
+      beat2Action =
+        rawBeat2Action && !/(方框|圈出|框选)/.test(rawBeat2Action)
+          ? rawBeat2Action
+          : '动作峰值帧双窗同时定格，整窗高亮描边对照差异并亮出结论';
+    }
+
     plan.beats = [
       { at: 0, action: plan.beats[0]?.action || '两扇完整 16:9 圆角窗口滑入左上与右下对角，另两角亮出版本标签' },
       { at: enterEnd, action: plan.beats[1]?.action || '两段真实横屏素材从同一动作起点同步播放，中央进度轨实时推进' },
-      { at: freezeAt, action: plan.beats[2]?.action || '动作峰值帧双窗同时定格，同位方框圈出差异并给出结论' },
+      { at: freezeAt, action: beat2Action },
     ];
 
     timeline = {
@@ -752,9 +980,11 @@ async function renderWithEngine(plan, inputs, outDir) {
       width: W,
       height: H,
       fps,
+      totalFrames,
       duration,
       timing: { enterEnd, freezeAt, syncDuration },
       layout,
+      focus,
       tracks: [
         {
           role: 'clipA',
@@ -835,11 +1065,11 @@ async function renderWithEngine(plan, inputs, outDir) {
     await generateOverlays(overlaySpec);
 
     const playDur = roundSec(Math.min(duration, Math.max(0.3, mainClip.probe.duration - mainClip.start)));
-    const padStop = roundSec(Math.max(0, duration - playDur + 0.3));
+    const padStop = roundSec(Math.max(0.5, duration - playDur + 1.0));
 
     ffmpegInputs = ['-i', mainClip.path];
     for (let i = 0; i < phases.length; i++) {
-      ffmpegInputs.push('-loop', '1', '-t', String(duration), '-i', join(overlaysDir, `phase_${String(i).padStart(2, '0')}.png`));
+      ffmpegInputs.push(...loopImageInputArgs(join(overlaysDir, `phase_${String(i).padStart(2, '0')}.png`), fps, duration));
     }
 
     // 若横屏素材放进竖屏画布：模糊暗底 + 中下方无裁切完整视频，顶部给核验栏留出不遮挡空间
@@ -849,14 +1079,14 @@ async function renderWithEngine(plan, inputs, outDir) {
       const vidH = Math.floor(((vidW * mainClip.probe.height) / Math.max(1, mainClip.probe.width)) / 2) * 2;
       const vidY = Math.round(H * 0.42);
       filterParts = [
-        `[0:v]trim=start=${mainClip.start}:duration=${playDur},setpts=PTS-STARTPTS,fps=${fps},tpad=stop_mode=clone:stop_duration=${padStop},trim=duration=${duration},setpts=PTS-STARTPTS,split=2[raw_bg][raw_fg]`,
+        `[0:v]trim=start=${mainClip.start}:duration=${playDur},setpts=PTS-STARTPTS,fps=${fps},tpad=stop_mode=clone:stop_duration=${padStop},trim=end_frame=${totalFrames},setpts=PTS-STARTPTS,split=2[raw_bg][raw_fg]`,
         `[raw_bg]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},boxblur=20:4,drawbox=x=0:y=0:w=${W}:h=${H}:color=#080c16@0.72:t=fill,format=rgba[bg]`,
         `[raw_fg]scale=${vidW}:${vidH}:force_original_aspect_ratio=decrease,pad=${vidW}:${vidH}:(ow-iw)/2:(oh-ih)/2:color=#0b1019,format=rgba[fg]`,
         `[bg][fg]overlay=x=20:y=${vidY}:shortest=1[cur0]`,
       ];
     } else {
       filterParts = [
-        `[0:v]trim=start=${mainClip.start}:duration=${playDur},setpts=PTS-STARTPTS,fps=${fps},scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:color=#080c16,tpad=stop_mode=clone:stop_duration=${padStop},trim=duration=${duration},setpts=PTS-STARTPTS,format=rgba[cur0]`,
+        `[0:v]trim=start=${mainClip.start}:duration=${playDur},setpts=PTS-STARTPTS,fps=${fps},scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:color=#080c16,tpad=stop_mode=clone:stop_duration=${padStop},trim=end_frame=${totalFrames},setpts=PTS-STARTPTS,format=rgba[cur0]`,
       ];
     }
 
@@ -868,7 +1098,7 @@ async function renderWithEngine(plan, inputs, outDir) {
     }
     filterParts.push(`[vout_rgba]format=yuv420p[vout]`);
 
-    audioSpec = buildAudioFilterArgs(plan.audioMode, inputs, duration, 0);
+    audioSpec = buildAudioFilterArgs(plan.audioMode, inputs, totalFrames / fps, 0);
     if (audioSpec.enabled && audioSpec.filter) filterParts.push(audioSpec.filter);
 
     plan.beats = phases.map((ph, i) => ({
@@ -887,6 +1117,7 @@ async function renderWithEngine(plan, inputs, outDir) {
       width: W,
       height: H,
       fps,
+      totalFrames,
       duration,
       phrases,
       phases,
@@ -922,12 +1153,12 @@ async function renderWithEngine(plan, inputs, outDir) {
 
     ffmpegInputs = ['-i', clipA.path, '-i', clipB.path];
     for (let i = 0; i < beats.length; i++) {
-      ffmpegInputs.push('-loop', '1', '-t', String(duration), '-i', join(overlaysDir, `beat_${String(i).padStart(2, '0')}.png`));
+      ffmpegInputs.push(...loopImageInputArgs(join(overlaysDir, `beat_${String(i).padStart(2, '0')}.png`), fps, duration));
     }
 
     filterParts = [
-      `[0:v]trim=start=${clipA.start}:duration=${playDurA},setpts=PTS-STARTPTS,fps=${fps},scale=${halfW}:${H}:force_original_aspect_ratio=increase,crop=${halfW}:${H},tpad=stop_mode=clone:stop_duration=${roundSec(duration - playDurA + 0.5)},trim=duration=${duration},setpts=PTS-STARTPTS[left]`,
-      `[1:v]trim=start=${clipB.start}:duration=${playDurB},setpts=PTS-STARTPTS,fps=${fps},scale=${W - halfW}:${H}:force_original_aspect_ratio=increase,crop=${W - halfW}:${H},tpad=stop_mode=clone:stop_duration=${roundSec(duration - playDurB + 0.5)},trim=duration=${duration},setpts=PTS-STARTPTS[right]`,
+      `[0:v]trim=start=${clipA.start}:duration=${playDurA},setpts=PTS-STARTPTS,fps=${fps},scale=${halfW}:${H}:force_original_aspect_ratio=increase,crop=${halfW}:${H},tpad=stop_mode=clone:stop_duration=${roundSec(duration - playDurA + 1.0)},trim=end_frame=${totalFrames},setpts=PTS-STARTPTS[left]`,
+      `[1:v]trim=start=${clipB.start}:duration=${playDurB},setpts=PTS-STARTPTS,fps=${fps},scale=${W - halfW}:${H}:force_original_aspect_ratio=increase,crop=${W - halfW}:${H},tpad=stop_mode=clone:stop_duration=${roundSec(duration - playDurB + 1.0)},trim=end_frame=${totalFrames},setpts=PTS-STARTPTS[right]`,
       `[left][right]hstack=inputs=2,format=rgba[cur0]`,
     ];
 
@@ -940,7 +1171,7 @@ async function renderWithEngine(plan, inputs, outDir) {
     }
     filterParts.push(`[vout_rgba]format=yuv420p[vout]`);
 
-    audioSpec = buildAudioFilterArgs(plan.audioMode, inputs, duration, 0);
+    audioSpec = buildAudioFilterArgs(plan.audioMode, inputs, totalFrames / fps, 0);
     if (audioSpec.enabled && audioSpec.filter) filterParts.push(audioSpec.filter);
     plan.beats = beats;
 
@@ -950,6 +1181,7 @@ async function renderWithEngine(plan, inputs, outDir) {
       width: W,
       height: H,
       fps,
+      totalFrames,
       duration,
       tracks: [
         { role: 'clipA', sourceStart: clipA.start, playDuration: playDurA, rect: { x: 0, y: 0, width: halfW, height: H } },
@@ -990,16 +1222,16 @@ async function renderWithEngine(plan, inputs, outDir) {
     ffmpegInputs = [
       '-i', speaker.path,
       '-i', screen.path,
-      '-loop', '1', '-t', String(duration), '-i', join(overlaysDir, 'mask_pip.png'),
+      ...loopImageInputArgs(join(overlaysDir, 'mask_pip.png'), fps, duration),
     ];
     for (let i = 0; i < beats.length; i++) {
-      ffmpegInputs.push('-loop', '1', '-t', String(duration), '-i', join(overlaysDir, `beat_${String(i).padStart(2, '0')}.png`));
+      ffmpegInputs.push(...loopImageInputArgs(join(overlaysDir, `beat_${String(i).padStart(2, '0')}.png`), fps, duration));
     }
 
     filterParts = [
-      `[0:v]trim=start=${speaker.start}:duration=${spDur},setpts=PTS-STARTPTS,fps=${fps},tpad=stop_mode=clone:stop_duration=${roundSec(duration - spDur + 0.5)},trim=duration=${duration},setpts=PTS-STARTPTS,split=2[sp_full_src][sp_pip_src]`,
+      `[0:v]trim=start=${speaker.start}:duration=${spDur},setpts=PTS-STARTPTS,fps=${fps},tpad=stop_mode=clone:stop_duration=${roundSec(duration - spDur + 1.0)},trim=end_frame=${totalFrames},setpts=PTS-STARTPTS,split=2[sp_full_src][sp_pip_src]`,
       `[sp_full_src]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},format=rgba[sp_full]`,
-      `[1:v]trim=start=${screen.start}:duration=${scDur},setpts=PTS-STARTPTS,fps=${fps},scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:color=#0b1019,tpad=stop_mode=clone:stop_duration=${roundSec(duration - scDur + 0.5)},trim=duration=${duration},setpts=PTS-STARTPTS,format=rgba[sc_full]`,
+      `[1:v]trim=start=${screen.start}:duration=${scDur},setpts=PTS-STARTPTS,fps=${fps},scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:color=#0b1019,tpad=stop_mode=clone:stop_duration=${roundSec(duration - scDur + 1.0)},trim=end_frame=${totalFrames},setpts=PTS-STARTPTS,format=rgba[sc_full]`,
       `[sp_pip_src]scale=${pip.w}:${pip.h}:force_original_aspect_ratio=increase,crop=${pip.w}:${pip.h},format=rgba[sp_pip_raw]`,
       `[2:v]fps=${fps},format=gray[pip_mask]`,
       `[sp_pip_raw][pip_mask]alphamerge[sp_pip]`,
@@ -1015,7 +1247,7 @@ async function renderWithEngine(plan, inputs, outDir) {
     }
     filterParts.push(`[vout_rgba]format=yuv420p[vout]`);
 
-    audioSpec = buildAudioFilterArgs(plan.audioMode, inputs, duration, 0);
+    audioSpec = buildAudioFilterArgs(plan.audioMode, inputs, totalFrames / fps, 0);
     if (audioSpec.enabled && audioSpec.filter) filterParts.push(audioSpec.filter);
     plan.beats = beats;
 
@@ -1025,6 +1257,7 @@ async function renderWithEngine(plan, inputs, outDir) {
       width: W,
       height: H,
       fps,
+      totalFrames,
       duration,
       switchAt,
       pip,
@@ -1040,15 +1273,23 @@ async function renderWithEngine(plan, inputs, outDir) {
     // 通用节拍驱动引擎 beat-sequence：直接按 motion.json（含无 caseId 新风格）或时间轴类案例的节拍、变速与片段顺序执行
     const beats = plan.beats.length > 0 ? plan.beats : [{ at: 0, action: plan.intent }];
 
-    // 计算每一拍的起止时间与对应视频段（支持多素材轮转、显式 segments、慢放释放、局部聚光灯）
+    // 按精确整数帧边界切分每一拍，确保总帧数与时长在反复复用/再收录中零漂移
     const builtSegments = [];
+    let cursorFrame = 0;
     for (let i = 0; i < beats.length; i++) {
       const beat = beats[i];
-      const segStart = roundSec(beat.at);
-      const segEnd = roundSec(i + 1 < beats.length ? beats[i + 1].at : duration);
-      const segDur = roundSec(Math.max(0.25, segEnd - segStart));
-      const explicitSeg = plan.segments?.[i] ?? null;
+      const nextBeatAt = i + 1 < beats.length ? roundSec(beats[i + 1].at) : duration;
+      const targetEndFrame =
+        i + 1 < beats.length
+          ? Math.max(cursorFrame + 1, Math.min(totalFrames - (beats.length - 1 - i), Math.round(nextBeatAt * fps)))
+          : Math.max(cursorFrame + 1, totalFrames);
+      const segFrames = Math.max(1, targetEndFrame - cursorFrame);
+      const segStart = roundSec(cursorFrame / fps);
+      const segEnd = roundSec(targetEndFrame / fps);
+      const segDur = roundSec(segFrames / fps);
+      cursorFrame = targetEndFrame;
 
+      const explicitSeg = plan.segments?.[i] ?? null;
       const clipIdx =
         explicitSeg && Number.isInteger(explicitSeg.clipIndex) && explicitSeg.clipIndex < inputs.length
           ? explicitSeg.clipIndex
@@ -1084,6 +1325,7 @@ async function renderWithEngine(plan, inputs, outDir) {
         clipRole: clip.role,
         timelineStart: segStart,
         timelineEnd: segEnd,
+        frames: segFrames,
         duration: segDur,
         sourceStart: roundSec(safeStart),
         sourceDuration: availSrcDur,
@@ -1094,6 +1336,11 @@ async function renderWithEngine(plan, inputs, outDir) {
         caption: beat.caption || beat.action,
       });
     }
+
+    totalFrames = builtSegments.reduce((acc, s) => acc + s.frames, 0);
+    const totalActualDur = roundSec(totalFrames / fps);
+    plan.duration = totalActualDur;
+    plan.targetFrames = totalFrames;
 
     overlaySpec = {
       engine: 'beat-sequence',
@@ -1121,12 +1368,7 @@ async function renderWithEngine(plan, inputs, outDir) {
     const overlayInputBase = inputs.length;
     for (let i = 0; i < builtSegments.length; i++) {
       ffmpegInputs.push(
-        '-loop',
-        '1',
-        '-t',
-        String(duration),
-        '-i',
-        join(overlaysDir, `beat_${String(i).padStart(2, '0')}.png`),
+        ...loopImageInputArgs(join(overlaysDir, `beat_${String(i).padStart(2, '0')}.png`), fps, totalActualDur),
       );
     }
 
@@ -1136,7 +1378,7 @@ async function renderWithEngine(plan, inputs, outDir) {
       const clip = inputs[s.clipIndex];
       const lbl = `seg${i}`;
       const ptsFactor = roundSec(1 / Math.max(0.25, Math.min(4, s.speed)));
-      const padStop = roundSec(Math.max(0.2, s.duration - s.sourceDuration * ptsFactor + 0.3));
+      const padStop = roundSec(Math.max(0.5, s.duration - s.sourceDuration * ptsFactor + 1.0));
       const needBlurBg = H > W && clip.probe.width > clip.probe.height;
 
       if (needBlurBg) {
@@ -1144,14 +1386,14 @@ async function renderWithEngine(plan, inputs, outDir) {
         const fgH = Math.floor(((fgW * clip.probe.height) / Math.max(1, clip.probe.width)) / 2) * 2;
         const fgY = Math.round((H - fgH) / 2);
         filterParts.push(
-          `[${s.clipIndex}:v]trim=start=${s.sourceStart}:duration=${s.sourceDuration},setpts=(PTS-STARTPTS)*${ptsFactor},fps=${fps},tpad=stop_mode=clone:stop_duration=${padStop},trim=duration=${s.duration},setpts=PTS-STARTPTS,split=2[${lbl}b][${lbl}f]`,
+          `[${s.clipIndex}:v]trim=start=${s.sourceStart}:duration=${s.sourceDuration},setpts=(PTS-STARTPTS)*${ptsFactor},fps=${fps},tpad=stop_mode=clone:stop_duration=${padStop},trim=end_frame=${s.frames},setpts=PTS-STARTPTS,split=2[${lbl}b][${lbl}f]`,
           `[${lbl}b]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},boxblur=20:4,drawbox=x=0:y=0:w=${W}:h=${H}:color=#080c16@0.72:t=fill,format=rgba[${lbl}bg]`,
           `[${lbl}f]scale=${fgW}:${fgH}:force_original_aspect_ratio=decrease,pad=${fgW}:${fgH}:(ow-iw)/2:(oh-ih)/2:color=#0b1019,format=rgba[${lbl}fg]`,
           `[${lbl}bg][${lbl}fg]overlay=0:${fgY}:shortest=1,format=rgba[${lbl}]`,
         );
       } else {
         filterParts.push(
-          `[${s.clipIndex}:v]trim=start=${s.sourceStart}:duration=${s.sourceDuration},setpts=(PTS-STARTPTS)*${ptsFactor},fps=${fps},scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:color=#080c16,tpad=stop_mode=clone:stop_duration=${padStop},trim=duration=${s.duration},setpts=PTS-STARTPTS,format=rgba[${lbl}]`,
+          `[${s.clipIndex}:v]trim=start=${s.sourceStart}:duration=${s.sourceDuration},setpts=(PTS-STARTPTS)*${ptsFactor},fps=${fps},scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:color=#080c16,tpad=stop_mode=clone:stop_duration=${padStop},trim=end_frame=${s.frames},setpts=PTS-STARTPTS,format=rgba[${lbl}]`,
         );
       }
       segLabels.push(`[${lbl}]`);
@@ -1163,21 +1405,18 @@ async function renderWithEngine(plan, inputs, outDir) {
       filterParts.push(`${segLabels.join('')}concat=n=${segLabels.length}:v=1:a=0[cur0]`);
     }
 
-    let runningT = 0;
+    let runningFrame = 0;
     for (let i = 0; i < builtSegments.length; i++) {
-      const t0 = roundSec(runningT);
-      runningT = roundSec(runningT + builtSegments[i].duration);
-      const t1 = runningT;
-      const cond = i + 1 < builtSegments.length ? `gte(t,${t0})*lt(t,${t1})` : `gte(t,${t0})`;
+      const f0 = runningFrame;
+      runningFrame += builtSegments[i].frames;
+      const f1 = runningFrame;
+      const cond = i + 1 < builtSegments.length ? `gte(n,${f0})*lt(n,${f1})` : `gte(n,${f0})`;
       const next = i + 1 < builtSegments.length ? `cur${i + 1}` : 'vout_rgba';
       filterParts.push(`[cur${i}][${overlayInputBase + i}:v]overlay=0:0:enable='${cond}':shortest=1[${next}]`);
     }
     filterParts.push(`[vout_rgba]format=yuv420p[vout]`);
 
-    const totalActualDur = roundSec(builtSegments.reduce((acc, s) => acc + s.duration, 0));
-    plan.duration = totalActualDur;
-
-    audioSpec = buildAudioFilterArgs(plan.audioMode, inputs, totalActualDur, 0);
+    audioSpec = buildAudioFilterArgs(plan.audioMode, inputs, totalFrames / fps, 0);
     if (audioSpec.enabled && audioSpec.filter) filterParts.push(audioSpec.filter);
 
     timeline = {
@@ -1186,13 +1425,15 @@ async function renderWithEngine(plan, inputs, outDir) {
       width: W,
       height: H,
       fps,
+      totalFrames,
       duration: totalActualDur,
-      segments: builtSegments.map(({ index, clipIndex, clipRole, timelineStart, timelineEnd, duration: d, sourceStart, sourceDuration, speed, spotlight, action }) => ({
+      segments: builtSegments.map(({ index, clipIndex, clipRole, timelineStart, timelineEnd, frames, duration: d, sourceStart, sourceDuration, speed, spotlight, action }) => ({
         index,
         clipIndex,
         clipRole,
         timelineStart,
         timelineEnd,
+        frames,
         duration: d,
         sourceStart,
         sourceDuration,
@@ -1234,8 +1475,8 @@ async function renderWithEngine(plan, inputs, outDir) {
     '+faststart',
     '-r',
     String(fps),
-    '-t',
-    String(plan.duration),
+    '-frames:v',
+    String(totalFrames),
     outputMp4,
   ];
 
@@ -1249,13 +1490,16 @@ async function renderWithEngine(plan, inputs, outDir) {
 function buildRerenderScript() {
   return `#!/usr/bin/env node
 /**
- * 可编辑的重渲染脚本：
+ * 可编辑的重渲染脚本（零硬编码本机路径）：
  * - 修改本目录中的 render-params.json 或 timeline.json 后运行：node rerender.mjs
  * - 替换真实输入素材运行：node rerender.mjs --clip-a ./new-a.mp4 --clip-b ./new-b.mp4
- * - 私有输入路径仅读取本机 local-sources.json，不会写入 motion.json。
+ * - 替换素材时若未传新 --focus-box / --focus-box-a / --focus-box-b，会自动退回整窗强调（window）避免旧框错位；
+ *   若需显式指定关注区，可追加 --focus-box-a 0.72,0.28,0.22,0.34 --focus-box-b 0.72,0.28,0.22,0.34。
+ * - 私有输入路径仅读取本机 local-sources.json（分享包中可省略，直接用命令行传入新素材即可）。
  */
 import { execFile } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -1264,37 +1508,93 @@ const execFileAsync = promisify(execFile);
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
 function parseArgs(argv) {
-  const overrides = {};
+  const inputOverrides = {};
+  const startOverrides = {};
+  const varOverrides = {};
+  const opts = {
+    inputOverrides,
+    startOverrides,
+    varOverrides,
+    keepFocusBox: false,
+  };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === '--clip-a' && argv[i + 1]) overrides.clipA = resolve(argv[++i]);
-    else if (a === '--clip-b' && argv[i + 1]) overrides.clipB = resolve(argv[++i]);
-    else if (a === '--main' && argv[i + 1]) overrides.main = resolve(argv[++i]);
-    else if (a === '--speaker' && argv[i + 1]) overrides.speaker = resolve(argv[++i]);
-    else if (a === '--screen' && argv[i + 1]) overrides.screen = resolve(argv[++i]);
+    const next = () => argv[++i];
+    if (a === '--clip-a' && argv[i + 1]) inputOverrides.clipA = resolve(next());
+    else if (a === '--clip-b' && argv[i + 1]) inputOverrides.clipB = resolve(next());
+    else if (a === '--main' && argv[i + 1]) inputOverrides.main = resolve(next());
+    else if (a === '--speaker' && argv[i + 1]) inputOverrides.speaker = resolve(next());
+    else if (a === '--screen' && argv[i + 1]) inputOverrides.screen = resolve(next());
     else if (a === '--input' && argv[i + 1]) {
-      const val = argv[++i];
+      const val = next();
       const eq = val.indexOf('=');
-      if (eq > 0) overrides[val.slice(0, eq)] = resolve(val.slice(eq + 1));
-      else overrides.main = resolve(val);
-    }
+      if (eq > 0) inputOverrides[val.slice(0, eq)] = resolve(val.slice(eq + 1));
+      else inputOverrides.main = resolve(val);
+    } else if (a === '--start-a' && argv[i + 1]) startOverrides.clipA = Number(next());
+    else if (a === '--start-b' && argv[i + 1]) startOverrides.clipB = Number(next());
+    else if (a === '--start' && argv[i + 1]) {
+      const val = next();
+      const eq = val.indexOf('=');
+      if (eq > 0) startOverrides[val.slice(0, eq)] = Number(val.slice(eq + 1));
+    } else if (a === '--var' && argv[i + 1]) {
+      const val = next();
+      const eq = val.indexOf('=');
+      if (eq > 0) varOverrides[val.slice(0, eq).trim()] = val.slice(eq + 1).trim();
+    } else if (a === '--title' && argv[i + 1]) opts.title = next();
+    else if (a === '--intent' && argv[i + 1]) opts.intent = next();
+    else if (a === '--out' && argv[i + 1]) opts.outDir = resolve(next());
+    else if (a === '--id' && argv[i + 1]) opts.runId = next();
+    else if (a === '--focus-mode' && argv[i + 1]) opts.focusMode = next();
+    else if (a === '--focus-box' && argv[i + 1]) opts.focusBox = next();
+    else if (a === '--focus-box-a' && argv[i + 1]) opts.focusBoxA = next();
+    else if (a === '--focus-box-b' && argv[i + 1]) opts.focusBoxB = next();
+    else if (a === '--keep-focus-box') opts.keepFocusBox = true;
+    else if (a === '--beats-json' && argv[i + 1]) opts.beatsJson = next();
+    else if ((a === '--prompt' || a === '--prompt-original') && argv[i + 1]) opts.promptOriginal = next();
+    else if (a === '--prompt-origin' && argv[i + 1]) opts.promptOrigin = next();
+    else if (a === '--prompt-evidence' && argv[i + 1]) opts.promptEvidence = next();
   }
-  return overrides;
+  return opts;
+}
+
+function locateSkillCli(localCli) {
+  const candidates = [
+    process.env.IMPL_MOTION_CLI,
+    localCli,
+    join(homedir(), '.codex', 'skills', 'impl-motion', 'scripts', 'impl_motion.mjs'),
+    join(homedir(), '.gemini', 'config', 'skills', 'impl-motion', 'scripts', 'impl_motion.mjs'),
+  ].filter(Boolean);
+  return candidates.find((p) => existsSync(p)) || null;
 }
 
 async function main() {
   const params = JSON.parse(readFileSync(join(__dirname, 'render-params.json'), 'utf8'));
   const localPath = join(__dirname, 'local-sources.json');
   const localSources = existsSync(localPath) ? JSON.parse(readFileSync(localPath, 'utf8')) : { inputs: [] };
-  const overrides = parseArgs(process.argv.slice(2));
+  const opts = parseArgs(process.argv.slice(2));
 
-  const resolvedInputs = (localSources.inputs || []).map((item) => ({
+  // 分享包中无 local-sources.json 时，自动以 render-params.json 的 inputRoles 为骨架接收命令行传入素材
+  const baseInputs =
+    Array.isArray(localSources.inputs) && localSources.inputs.length > 0
+      ? localSources.inputs
+      : (params.inputRoles || []).map((r) => ({ role: r.role, start: r.start || 0, speed: r.speed || 1, path: null }));
+
+  const resolvedInputs = baseInputs.map((item) => ({
     ...item,
-    path: overrides[item.role] || item.path,
+    path: opts.inputOverrides[item.role] || item.path,
+    start: opts.startOverrides[item.role] ?? item.start ?? 0,
   }));
 
-  if (resolvedInputs.length === 0) {
-    console.error('未找到本地输入素材。请传入 --clip-a / --clip-b / --main 或检查 local-sources.json。');
+  // 补充仅在命令行新增的输入角色
+  for (const [role, path] of Object.entries(opts.inputOverrides)) {
+    if (!resolvedInputs.some((item) => item.role === role)) {
+      resolvedInputs.push({ role, path, start: opts.startOverrides[role] ?? 0, speed: 1 });
+    }
+  }
+
+  if (resolvedInputs.length === 0 || resolvedInputs.some((inp) => !inp.path)) {
+    const roles = (params.inputRoles || []).map((r) => r.role).join(' / ') || 'clipA / clipB / main';
+    console.error(\`缺少真实输入素材（需要角色：\${roles}）。请通过 --clip-a / --clip-b / --main / --input role=path 传入本机素材。\`);
     process.exit(1);
   }
   for (const inp of resolvedInputs) {
@@ -1304,25 +1604,73 @@ async function main() {
     }
   }
 
-  const skillCli = process.env.IMPL_MOTION_CLI || localSources.skillCli;
-  if (skillCli && existsSync(skillCli)) {
+  const skillCli = locateSkillCli(localSources.skillCli);
+  if (skillCli) {
+    const mergedVars = { ...(params.variables || {}), ...opts.varOverrides };
+    const outTarget = opts.outDir || __dirname;
+    let beatsToSend = opts.beatsJson ? JSON.parse(opts.beatsJson) : (params.beats || []).map((b) => ({ ...b }));
+
+    // 计算双窗定格关注区策略：换素材时若未显式给新坐标，默认退回 window 整窗强调并同步定格节拍描述
+    let focusArgs = [];
+    if (params.engine === 'diagonal-dual-compare') {
+      const swappedA = Boolean(opts.inputOverrides.clipA);
+      const swappedB = Boolean(opts.inputOverrides.clipB);
+      const anySwapped = swappedA || swappedB;
+      const hasExplicitFocus = Boolean(opts.focusMode || opts.focusBox || opts.focusBoxA || opts.focusBoxB);
+
+      if (hasExplicitFocus) {
+        if (opts.focusMode) focusArgs.push('--focus-mode', opts.focusMode);
+        if (opts.focusBox) focusArgs.push('--focus-box', opts.focusBox);
+        if (opts.focusBoxA) focusArgs.push('--focus-box-a', opts.focusBoxA);
+        if (opts.focusBoxB) focusArgs.push('--focus-box-b', opts.focusBoxB);
+      } else if (params.focus?.mode === 'box' && (!anySwapped || opts.keepFocusBox)) {
+        if (params.focus.boxes?.clipA) focusArgs.push('--focus-box-a', JSON.stringify(params.focus.boxes.clipA));
+        if (params.focus.boxes?.clipB) focusArgs.push('--focus-box-b', JSON.stringify(params.focus.boxes.clipB));
+      } else {
+        focusArgs.push('--focus-mode', 'window');
+        if (!opts.beatsJson && beatsToSend[2]?.action && /(方框|圈出|框选)/.test(beatsToSend[2].action)) {
+          beatsToSend[2] = {
+            ...beatsToSend[2],
+            action: '动作峰值帧双窗同时定格，整窗高亮描边对照差异并亮出结论',
+          };
+        }
+      }
+    }
+
     const cliArgs = [
       skillCli,
       'render',
-      '--out', __dirname,
+      '--out', outTarget,
       '--overwrite',
       '--engine', params.engine,
       '--aspect', params.aspectRatio,
       '--fps', String(params.fps),
       '--duration', String(params.duration),
       '--audio', params.audioMode || 'auto',
-      '--title', params.title,
-      '--intent', params.intent,
-      '--vars-json', JSON.stringify(params.variables || {}),
-      '--beats-json', JSON.stringify(params.beats || []),
+      '--title', opts.title || params.title,
+      '--intent', opts.intent || params.intent,
+      '--vars-json', JSON.stringify(mergedVars),
+      '--beats-json', JSON.stringify(beatsToSend),
+      ...focusArgs,
     ];
+    if (opts.runId) cliArgs.push('--id', opts.runId);
     if (params.caseId) cliArgs.push('--case', params.caseId);
     if (params.parentId) cliArgs.push('--parent-id', params.parentId);
+    if (params.timing?.enterEnd !== undefined) cliArgs.push('--enter-end', String(params.timing.enterEnd));
+    if (params.timing?.freezeAt !== undefined) cliArgs.push('--freeze-at', String(params.timing.freezeAt));
+
+    // 透传或覆盖提示词来源元信息，确保常规生成与重渲染语义一致
+    if (opts.promptOriginal) {
+      cliArgs.push('--prompt', opts.promptOriginal);
+      if (opts.promptOrigin) cliArgs.push('--prompt-origin', opts.promptOrigin);
+      if (opts.promptEvidence) cliArgs.push('--prompt-evidence', opts.promptEvidence);
+      if (params.promptTemplate) cliArgs.push('--prompt-template', params.promptTemplate);
+    } else if (params.prompt) {
+      cliArgs.push('--prompt-meta-json', JSON.stringify(params.prompt));
+    } else if (params.promptTemplate) {
+      cliArgs.push('--prompt-template', params.promptTemplate);
+    }
+
     for (const inp of resolvedInputs) {
       cliArgs.push('--input', \`\${inp.role}=\${inp.path}\`);
       if (inp.start) cliArgs.push('--start', \`\${inp.role}=\${inp.start}\`);
@@ -1333,7 +1681,7 @@ async function main() {
     return;
   }
 
-  console.error('请设置环境变量 IMPL_MOTION_CLI 指向 impl_motion.mjs，或直接通过 impl-motion 技能重渲染本目录。');
+  console.error('请设置环境变量 IMPL_MOTION_CLI 指向 impl_motion.mjs，或安装 impl-motion 技能后直接重渲染本目录。');
   process.exit(1);
 }
 
@@ -1405,6 +1753,15 @@ export async function executeRender({
   await extractFrame(outputMp4, bestFrame.sampledAt, join(outDir, 'poster.jpg'));
 
   // 3. 写入可编辑时间线 timeline.json、可重渲染参数 render-params.json 与 rerender.mjs（零本机路径）
+  const promptRecordObj = {
+    original: plan.promptOriginal,
+    template: plan.promptTemplate,
+    origin: plan.promptOrigin,
+    rendered: plan.promptRendered,
+    currentRunSource: plan.promptCurrentRunSource,
+    ...(plan.promptUpstream ? { upstream: plan.promptUpstream } : {}),
+  };
+
   const renderParams = {
     schemaVersion: 1,
     engine: plan.engine,
@@ -1416,10 +1773,17 @@ export async function executeRender({
     width: plan.aspect.width,
     height: plan.aspect.height,
     fps: plan.fps,
+    totalFrames: probe.frameCount,
     duration: roundSec(probe.duration),
     audioMode: plan.audioMode,
     rights: plan.rights,
     promptTemplate: plan.promptTemplate,
+    prompt: {
+      ...promptRecordObj,
+      evidence: plan.promptEvidence,
+    },
+    ...(plan.focus ? { focus: plan.focus } : {}),
+    ...(timeline?.timing ? { timing: timeline.timing } : {}),
     variables: plan.variables,
     beats: plan.beats,
     inputRoles: inputs.map((inp) => ({
@@ -1465,6 +1829,18 @@ export async function executeRender({
     ...keyframeAssets,
   ];
 
+  const cleanUpstreamExtras = { ...plan.upstreamExtras };
+  if (
+    plan.engine === 'diagonal-dual-compare' &&
+    plan.focus?.mode === 'window' &&
+    typeof cleanUpstreamExtras.technique === 'string'
+  ) {
+    cleanUpstreamExtras.technique = cleanUpstreamExtras.technique.replace(
+      /并用同位方框圈出差异/g,
+      '并整窗高亮定格对照差异',
+    );
+  }
+
   const motionRecord = buildMotionRecord({
     id: plan.id,
     caseId: plan.caseId,
@@ -1473,21 +1849,22 @@ export async function executeRender({
     video: 'output.mp4',
     start: 0,
     end: roundSec(probe.duration),
-    prompt: {
-      original: plan.promptUsed,
-      template: plan.promptTemplate,
-      origin: plan.promptOrigin,
-    },
+    prompt: promptRecordObj,
     variables: plan.variables,
     beats: plan.beats,
     assets: motionAssets,
     rights: plan.rights,
     parentId: plan.parentId,
     extras: {
-      ...plan.upstreamExtras,
+      ...cleanUpstreamExtras,
+      promptEvidence: plan.promptEvidence,
       aspectRatio: plan.aspect.label,
       resolution: { width: probe.width, height: probe.height, fps: probe.fps },
-      renderHint: { engine: plan.engine, audioPreserved: audioSpec.enabled },
+      renderHint: {
+        engine: plan.engine,
+        audioPreserved: audioSpec.enabled,
+        ...(plan.focus ? { focusMode: plan.focus.mode, focusBoxes: plan.focus.boxes } : {}),
+      },
     },
   });
 

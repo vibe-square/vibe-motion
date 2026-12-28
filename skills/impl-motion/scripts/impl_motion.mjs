@@ -66,9 +66,18 @@ render / plan 常用选项:
   --beat <秒=动作>                    自定义节拍（可重复）
   --beats-json '<json>'              批量自定义节拍数组
   --title <标题> / --intent <目的>    自定义作品标题与意图
+  --prompt <文本>                    本次渲染显式提供的独立提示词/指令（不得自动伪造）
+  --prompt-origin <original|recorded|derived>  显式指定提示词来源（需与 --prompt 语义一致）
+  --prompt-template <模板>           覆盖可复用参数化提示词模板
+  --prompt-evidence <说明>           提示词来源与核验说明
+  --prompt-meta-json '<json>'        内部/重渲染透传提示词完整来源元信息
   --aspect <9:16|16:9|1:1|WxH>       输出画幅（默认 9:16）
   --fps <30> / --duration <sec>      帧率与目标时长
   --freeze-at <sec>                  双窗对比定格时间点
+  --focus-mode <window|box>          双窗定格强调方式（默认缺位置时 window 整窗强调，不盲圈中心）
+  --focus-box <x,y,w,h>              两窗共用定格关注区归一化坐标（0–1，需实看确认）
+  --focus-box-a <x,y,w,h>            窗口 A 定格关注区归一化坐标（0–1）
+  --focus-box-b <x,y,w,h>            窗口 B 定格关注区归一化坐标（0–1）
   --audio <auto|mute|clipA|clipB|main|mix>  音频策略（默认 auto，绝不擅自加配乐）
   --out <独立输出目录>               默认输出到 ./vibe-motion-output/<id>/（绝不覆盖已有文件）
   --overwrite                        仅显式传入时允许写入已有目录
@@ -200,6 +209,27 @@ function parseCliArgs(argv) {
       case '--intent':
         opts.intent = next();
         break;
+      case '--prompt':
+      case '--prompt-original':
+        opts.promptOriginal = next();
+        break;
+      case '--prompt-origin':
+        opts.promptOrigin = next();
+        break;
+      case '--prompt-template':
+        opts.promptTemplate = next();
+        break;
+      case '--prompt-evidence':
+        opts.promptEvidence = next();
+        break;
+      case '--prompt-meta-json': {
+        const parsed = JSON.parse(next());
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          throw new Error('--prompt-meta-json 必须是 JSON 对象');
+        }
+        opts.promptMeta = parsed;
+        break;
+      }
       case '--aspect':
         opts.aspect = next();
         break;
@@ -214,6 +244,18 @@ function parseCliArgs(argv) {
         break;
       case '--enter-end':
         opts.enterEnd = Number(next());
+        break;
+      case '--focus-mode':
+        opts.focusMode = next();
+        break;
+      case '--focus-box':
+        opts.focusBox = next();
+        break;
+      case '--focus-box-a':
+        opts.focusBoxA = next();
+        break;
+      case '--focus-box-b':
+        opts.focusBoxB = next();
         break;
       case '--audio':
         opts.audioMode = next();
@@ -258,11 +300,20 @@ function mergeSpecFile(opts) {
   merged.engine = opts.engine ?? spec.engine;
   merged.title = opts.title ?? spec.title;
   merged.intent = opts.intent ?? spec.intent;
+  merged.promptOriginal = opts.promptOriginal ?? spec.promptOriginal ?? spec.userPrompt;
+  merged.promptOrigin = opts.promptOrigin ?? spec.promptOrigin;
+  merged.promptTemplate = opts.promptTemplate ?? spec.promptTemplate;
+  merged.promptEvidence = opts.promptEvidence ?? spec.promptEvidence;
+  merged.promptMeta = opts.promptMeta ?? spec.promptMeta;
   merged.aspect = opts.aspect ?? spec.aspect ?? spec.aspectRatio;
   merged.fps = opts.fps ?? spec.fps;
   merged.duration = opts.duration ?? spec.duration;
   merged.freezeAt = opts.freezeAt ?? spec.freezeAt;
   merged.enterEnd = opts.enterEnd ?? spec.enterEnd;
+  merged.focusMode = opts.focusMode ?? spec.focusMode ?? spec.focus?.mode;
+  merged.focusBox = opts.focusBox ?? spec.focusBox;
+  merged.focusBoxA = opts.focusBoxA ?? spec.focusBoxA ?? spec.focus?.boxes?.clipA;
+  merged.focusBoxB = opts.focusBoxB ?? spec.focusBoxB ?? spec.focus?.boxes?.clipB;
   merged.audioMode = opts.audioMode ?? spec.audio ?? spec.audioMode;
   merged.outDir = opts.outDir ?? (spec.out ? resolve(specDir, spec.out) : undefined);
   merged.runId = opts.runId ?? spec.id;
@@ -506,6 +557,15 @@ async function cmdPlanOrRender(mode, rawOpts) {
       freezeAt: opts.freezeAt,
       enterEnd: opts.enterEnd,
       phrases: opts.phrases,
+      promptOriginal: opts.promptOriginal,
+      promptOrigin: opts.promptOrigin,
+      promptTemplate: opts.promptTemplate,
+      promptEvidence: opts.promptEvidence,
+      promptMeta: opts.promptMeta,
+      focusMode: opts.focusMode,
+      focusBox: opts.focusBox,
+      focusBoxA: opts.focusBoxA,
+      focusBoxB: opts.focusBoxB,
     });
 
     console.log(
@@ -550,6 +610,15 @@ async function cmdPlanOrRender(mode, rawOpts) {
     freezeAt: opts.freezeAt,
     enterEnd: opts.enterEnd,
     phrases: opts.phrases,
+    promptOriginal: opts.promptOriginal,
+    promptOrigin: opts.promptOrigin,
+    promptTemplate: opts.promptTemplate,
+    promptEvidence: opts.promptEvidence,
+    promptMeta: opts.promptMeta,
+    focusMode: opts.focusMode,
+    focusBox: opts.focusBox,
+    focusBoxA: opts.focusBoxA,
+    focusBoxB: opts.focusBoxB,
   });
 
   const outDir = prepareIsolatedOutputDir({

@@ -62,6 +62,8 @@ node <SKILL_DIR>/scripts/impl_motion.mjs plan \
     --var 版本A=旧方案 --var 版本B=新方案 \
     --var 同步动作=起跳落地 --var 关键差异=落地稳定无拖影
   ```
+  - 定格标注默认在缺关注区坐标时使用**整窗强调**（`--focus-mode window`），绝不盲圈画面中心；若已实看定格帧并确认主体位置，可通过 `--focus-box x,y,w,h`（或分别指定 `--focus-box-a` / `--focus-box-b`，0–1 归一化坐标）让框选精准跟随关注区。
+  - 若本次渲染有创作者独立编写的指令，通过 `--prompt "<独立指令>"` 显式写入（`prompt.origin = "original"`）；未显式提供且上游为推导模板时，严格保持 `prompt.origin = "derived"`、`prompt.original = null`，仅将本次变量展开文本写入 `prompt.rendered`，绝不冒充原工程历史提示词。
 - **沿用 `motion.json`（含 `caseId: null` 的新风格）**：
   ```sh
   node <SKILL_DIR>/scripts/impl_motion.mjs render \
@@ -80,7 +82,7 @@ node <SKILL_DIR>/scripts/impl_motion.mjs plan \
 - `poster.jpg` 与 `keyframes/beat-*.png`：各节拍代表关键帧，便于直接目检构图、字号与素材替换效果。
 - `timeline.json` 与 `render-params.json`：不含本机路径的可编辑时间线与可重渲染参数。
 - `rerender.mjs`：可在当前工程修改参数或替换素材后直接 `node rerender.mjs` 重渲染。
-- `motion.json`：含实际使用提示词、相对成片路径与上下游 `parentId`，可直接交给 `motion-collect`。
+- `motion.json`：含如实区分的提示词来源（`original` / `template` / `origin` / `rendered` / `upstream`）、精确帧数对齐时长、相对成片路径与上下游 `parentId`，可直接交给 `motion-collect`。
 - `local-sources.json`：仅存本机输入源路径用于本地重渲染，不进入 `motion.json`，分享或提交 Git 时应排除。
 - `report.json`：码流、全片解码、关键帧亮度与隐私检查结果。
 

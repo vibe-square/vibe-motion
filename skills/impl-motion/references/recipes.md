@@ -16,7 +16,7 @@
 
 | 引擎 | 对应案例 / 场景 | 必需输入角色 | 核心视觉实现 |
 | --- | --- | --- | --- |
-| `diagonal-dual-compare` | `diagonal-dual-compare`（斜对角双窗对比） | `clipA`、`clipB`（2 段真实视频） | 暗色模糊真实底 + 左上/右下两扇完整 16:9 圆角窗口（无裁切） + 滑入就位 → 同动作起点同步播放与中央进度轨 → 峰值同时定格与同位高亮核验框 + 另两角版本标签 + 底部结论 |
+| `diagonal-dual-compare` | `diagonal-dual-compare`（斜对角双窗对比） | `clipA`、`clipB`（2 段真实视频） | 暗色模糊真实底 + 左上/右下两扇完整 16:9 圆角窗口（无裁切） + 滑入就位 → 同动作起点同步播放与中央进度轨 → 峰值同时定格（缺位置时采用整窗高亮描边与四角取景角标，不盲圈中心；显式提供 `--focus-box`/`--focus-box-a`/`--focus-box-b` 时按归一化坐标精准框选）+ 另两角版本标签 + 底部结论 |
 | `prompt-bar-live-verify` | `prompt-bar-live-verify`（提示词与成片同屏验货） | `main`（1 段真实视频） | 顶部高对比核验指令条按节拍逐句点亮并打勾（`▶` → `✓`） + 下方完整无裁切实测画面 + 末段收束结论条 |
 | `split-seam-motion` | `split-seam-motion`（中缝动作对位分屏） | `clipA`、`clipB`（2 段真实视频） | 50/50 竖向分屏对齐动作起点 + 中缝高亮触发线 + 左右场景角标与节拍卡 |
 | `corner-pip-walkthrough` | `corner-pip-walkthrough`（左下角画中画演示） | `speaker`、`screen`（2 段真实视频） | 开场讲解者全屏 → 切换为主画面全屏 + 左下角圆角讲解小窗 + 避让左下角的顶部节拍卡 |
@@ -37,4 +37,4 @@
   - `clipA` / `clipB` / `main` / `speaker` / `screen`：选用指定素材的真实原声。
   - `mix`：多输入均含真实原声时做等权混音。
 - **JSON 作业规范 (`--spec job.json`)**：复杂多段剪辑（如精细 `segments` 切点、慢放 `speed`、局部 `spotlight` 坐标）可将参数写入 JSON 文件通过 `--spec` 传入。
-- **本地重渲染 (`rerender.mjs`)**：每个输出目录自带 `render-params.json`、`timeline.json` 与 `rerender.mjs`。修改文案/节拍或传入 `--clip-a` / `--clip-b` 替换输入后即可直接 `node rerender.mjs` 重渲染。
+- **本地重渲染 (`rerender.mjs`)**：每个输出目录自带 `render-params.json`、`timeline.json` 与 `rerender.mjs`。修改文案/节拍或传入 `--clip-a` / `--clip-b` 替换输入后即可直接 `node rerender.mjs` 重渲染；分享包在不含 `local-sources.json` 时也支持直接传新素材重渲染，且替换双窗素材未附新关注区坐标时自动退回整窗强调（`window`），并完整保持提示词来源语义与精确帧数。

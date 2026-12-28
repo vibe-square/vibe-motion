@@ -44,9 +44,11 @@
 | `intent` | `string` | 预期效果与解决的剪辑问题 |
 | `video` | `string` | 相对 `motion.json` 所在目录的实际视频路径（禁止绝对路径或 `..`） |
 | `start` / `end` | `number` | `video` 内的秒数区间，`0 <= start < end <= 实际视频时长` |
-| `prompt.original` | `string \| null` | 仅真实记录到的原提示词；缺失时必须为 `null` |
+| `prompt.original` | `string \| null` | 仅真实记录到的原提示词或本次显式提供的独立指令；缺失时必须为 `null`（绝不填模板展开文本） |
 | `prompt.template` | `string` | 参数化可复用提示词，使用 `{{变量}}` 占位 |
 | `prompt.origin` | `"recorded" \| "derived" \| "original"` | `original` 为 `null` 时必须为 `"derived"` |
+| `prompt.rendered` | `string`（可选） | 本次按变量展开后的渲染文本，与 `prompt.original` 严格区分 |
+| `prompt.upstream` | `{ parentId, origin, hasOriginal }`（可选） | 标明上游记录的来源与是否含原始提示词，避免混淆本次与上游来源 |
 | `variables` | `Record<string, string>` | 覆盖 `prompt.template` 中每个 `{{变量}}` 的非空示例值 |
 | `beats` | `Array<{ at, action }>` | 切点数组，`at` 为相对片段起点的秒数（`0 <= at <= end - start`） |
 | `assets` | `Array<{ role, path }>` | 附属文件清单，`path` 全部为相对路径且必须落在包目录内 |

@@ -160,11 +160,30 @@ export function validateMotionRecord(raw) {
     if (data.prompt.original !== null && typeof data.prompt.original !== 'string') {
       errors.push('prompt.original 必须为字符串或 null');
     }
+    if (typeof data.prompt.original === 'string' && !data.prompt.original.trim()) {
+      errors.push('prompt.original 若为字符串则不能为空白（无历史原文请填 null）');
+    }
     if (typeof data.prompt.template !== 'string') {
       errors.push('prompt.template 必须为字符串');
     }
     if (!ALLOWED_PROMPT_ORIGINS.includes(data.prompt.origin)) {
       errors.push(`prompt.origin 必须为 ${ALLOWED_PROMPT_ORIGINS.join(' / ')} 之一，收到: ${String(data.prompt.origin)}`);
+    }
+    if (data.prompt.original === null && (data.prompt.origin === 'recorded' || data.prompt.origin === 'original')) {
+      errors.push(`prompt.original 为 null 时，prompt.origin 不能设为 "${data.prompt.origin}"（不得把推导模板冒充原工程实录）`);
+    }
+    if (data.prompt.rendered !== undefined && typeof data.prompt.rendered !== 'string') {
+      errors.push('prompt.rendered 若存在必须为字符串');
+    }
+    if (data.prompt.currentRunSource !== undefined && typeof data.prompt.currentRunSource !== 'string') {
+      errors.push('prompt.currentRunSource 若存在必须为字符串');
+    }
+    if (
+      data.prompt.upstream !== undefined &&
+      data.prompt.upstream !== null &&
+      (typeof data.prompt.upstream !== 'object' || Array.isArray(data.prompt.upstream))
+    ) {
+      errors.push('prompt.upstream 若存在必须为对象或 null');
     }
   }
 
@@ -253,6 +272,13 @@ export function validateMotionRecord(raw) {
 
   cleanBeats.sort((a, b) => a.at - b.at);
 
+  const promptExtras = {};
+  for (const [pk, pv] of Object.entries(data.prompt)) {
+    if (pk !== 'original' && pk !== 'template' && pk !== 'origin' && pv !== undefined) {
+      promptExtras[pk] = pv;
+    }
+  }
+
   const record = {
     schemaVersion: MOTION_SCHEMA_VERSION,
     id: data.id.trim(),
@@ -266,6 +292,7 @@ export function validateMotionRecord(raw) {
       original: data.prompt.original === null ? null : data.prompt.original,
       template: data.prompt.template,
       origin: data.prompt.origin,
+      ...promptExtras,
     },
     variables: cleanVars,
     beats: cleanBeats,
@@ -324,6 +351,21 @@ export function loadMotionRecord(fileOrDirPath) {
  * 构造符合共享格式且经过隐私与 schema 校验的 motion.json 对象。
  */
 export function buildMotionRecord(input) {
+  const rawOriginal = input.prompt?.original ?? null;
+  const defaultOrigin = rawOriginal === null ? 'derived' : 'recorded';
+  const promptObj = {
+    original: rawOriginal,
+    template: input.prompt?.template ?? '',
+    origin: input.prompt?.origin ?? defaultOrigin,
+  };
+  if (input.prompt && typeof input.prompt === 'object') {
+    for (const [pk, pv] of Object.entries(input.prompt)) {
+      if (pk !== 'original' && pk !== 'template' && pk !== 'origin' && pv !== undefined) {
+        promptObj[pk] = sanitizePlainData(pv);
+      }
+    }
+  }
+
   const candidate = {
     schemaVersion: MOTION_SCHEMA_VERSION,
     id: input.id,
@@ -333,11 +375,7 @@ export function buildMotionRecord(input) {
     video: input.video,
     start: roundSec(input.start ?? 0),
     end: roundSec(input.end),
-    prompt: {
-      original: input.prompt?.original ?? null,
-      template: input.prompt?.template ?? '',
-      origin: input.prompt?.origin ?? 'recorded',
-    },
+    prompt: promptObj,
     variables: input.variables ?? {},
     beats: (input.beats ?? []).map((b) => ({
       at: roundSec(b.at),

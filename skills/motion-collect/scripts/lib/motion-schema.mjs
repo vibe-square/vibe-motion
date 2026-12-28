@@ -332,6 +332,24 @@ export function validateMotionRecord(raw, options = {}) {
         message: `prompt.original 为 null 时，prompt.origin 不能标为 "${origin}"（禁止把推导内容冒充原文）`,
       });
     }
+    if (raw.prompt.rendered !== undefined && typeof raw.prompt.rendered !== 'string') {
+      errors.push({
+        code: 'schema.prompt.rendered',
+        message: 'prompt.rendered 若存在必须为字符串',
+      });
+    }
+    if (raw.prompt.currentRunSource !== undefined && typeof raw.prompt.currentRunSource !== 'string') {
+      errors.push({
+        code: 'schema.prompt.currentRunSource',
+        message: 'prompt.currentRunSource 若存在必须为字符串',
+      });
+    }
+    if (raw.prompt.upstream !== undefined && raw.prompt.upstream !== null && !isPlainObject(raw.prompt.upstream)) {
+      errors.push({
+        code: 'schema.prompt.upstream',
+        message: 'prompt.upstream 若存在必须为对象或 null',
+      });
+    }
   }
 
   // variables 校验

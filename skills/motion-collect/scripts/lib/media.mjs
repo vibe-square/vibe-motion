@@ -257,6 +257,8 @@ export async function extractRepresentativeClip({
     copyFileSync(absIn, absOut);
   } else {
     const clipLen = Number((end - start).toFixed(3));
+    const targetFps = probe.fps > 0 ? probe.fps : 30;
+    const targetFrames = Math.max(1, Math.round(clipLen * targetFps));
     const args = [
       '-y',
       '-hide_banner',
@@ -264,12 +266,12 @@ export async function extractRepresentativeClip({
       'error',
       '-ss',
       String(start),
-      '-t',
-      String(clipLen),
       '-i',
       absIn,
       '-map',
       '0:v:0',
+      '-frames:v',
+      String(targetFrames),
       '-c:v',
       'libx264',
       '-preset',
@@ -284,7 +286,7 @@ export async function extractRepresentativeClip({
     if (stripAudio || probe.audioStreams === 0) {
       args.push('-an');
     } else {
-      args.push('-map', '0:a:0?', '-c:a', 'aac', '-b:a', '128k');
+      args.push('-map', '0:a:0?', '-t', (targetFrames / targetFps).toFixed(6), '-c:a', 'aac', '-b:a', '128k');
     }
     args.push(absOut);
     await execFileAsync('ffmpeg', args, { timeout: 120000 });

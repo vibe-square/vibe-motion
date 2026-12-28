@@ -376,7 +376,10 @@ async function cmdCollect(flags) {
     matchedCase?.expectedEffect ||
     '复用该片段的剪辑节奏与画面表达';
 
-  // 提示词与来源（绝不把推导当成原文）
+  // 提示词与来源（绝不把推导或模板展开文本当成原工程历史提示词）
+  const hasExplicitFlagOriginal = typeof flags['prompt-original'] === 'string' && flags['prompt-original'].trim().length > 0;
+  const hasExplicitMetaOriginal = typeof meta.prompt?.original === 'string' && meta.prompt.original.trim().length > 0;
+
   const promptOriginal =
     typeof flags['prompt-original'] === 'string'
       ? flags['prompt-original'].trim() || null
@@ -389,10 +392,18 @@ async function cmdCollect(flags) {
   let promptOrigin =
     (typeof flags['prompt-origin'] === 'string' ? flags['prompt-origin'].trim() : '') ||
     (typeof meta.prompt?.origin === 'string' ? meta.prompt.origin.trim() : '') ||
-    (typeof upstream?.prompt?.origin === 'string' ? upstream.prompt.origin.trim() : '');
+    (!hasExplicitFlagOriginal && !hasExplicitMetaOriginal && typeof upstream?.prompt?.origin === 'string'
+      ? upstream.prompt.origin.trim()
+      : '');
 
   if (!promptOrigin) {
-    promptOrigin = promptOriginal ? 'recorded' : 'derived';
+    if (promptOriginal === null) {
+      promptOrigin = 'derived';
+    } else if (hasExplicitFlagOriginal) {
+      promptOrigin = 'original';
+    } else {
+      promptOrigin = 'recorded';
+    }
   }
   if (promptOriginal === null && (promptOrigin === 'recorded' || promptOrigin === 'original')) {
     return {
@@ -400,6 +411,32 @@ async function cmdCollect(flags) {
       error: `prompt.original 缺失（为 null）时，prompt.origin 不能设为 "${promptOrigin}"，请改为 "derived" 或提供真实原提示词。`,
     };
   }
+
+  const promptRendered =
+    (typeof flags['prompt-rendered'] === 'string' ? flags['prompt-rendered'].trim() : '') ||
+    (typeof meta.prompt?.rendered === 'string' ? meta.prompt.rendered.trim() : '') ||
+    (typeof upstream?.prompt?.rendered === 'string' ? upstream.prompt.rendered.trim() : '') ||
+    undefined;
+
+  const promptCurrentRunSource =
+    hasExplicitFlagOriginal
+      ? 'explicit-user-prompt'
+      : (typeof meta.prompt?.currentRunSource === 'string' ? meta.prompt.currentRunSource.trim() : '') ||
+        (typeof upstream?.prompt?.currentRunSource === 'string' ? upstream.prompt.currentRunSource.trim() : '') ||
+        undefined;
+
+  const promptUpstream =
+    hasExplicitFlagOriginal && upstream
+      ? {
+          parentId: typeof upstream.id === 'string' ? upstream.id : null,
+          origin: typeof upstream.prompt?.origin === 'string' ? upstream.prompt.origin : 'derived',
+          hasOriginal: upstream.prompt?.original !== null && upstream.prompt?.original !== undefined,
+        }
+      : meta.prompt?.upstream && typeof meta.prompt.upstream === 'object' && !Array.isArray(meta.prompt.upstream)
+        ? meta.prompt.upstream
+        : upstream?.prompt?.upstream && typeof upstream.prompt.upstream === 'object' && !Array.isArray(upstream.prompt.upstream)
+          ? upstream.prompt.upstream
+          : undefined;
 
   let promptTemplate =
     (typeof flags['prompt-template'] === 'string' ? flags['prompt-template'].trim() : '') ||
@@ -575,11 +612,11 @@ async function cmdCollect(flags) {
     });
   }
 
-  const clipDuration = Number(clipResult.probe.duration.toFixed(2));
+  const clipDuration = Number(clipResult.probe.duration.toFixed(3));
   const adjustedBeats = beats
     .filter((b) => b.at <= clipDuration + 0.15)
     .map((b) => ({
-      at: Number(Math.min(clipDuration, Math.max(0, b.at)).toFixed(2)),
+      at: Number(Math.min(clipDuration, Math.max(0, b.at)).toFixed(3)),
       action: b.action,
     }));
 
@@ -621,12 +658,37 @@ async function cmdCollect(flags) {
     matchedCase?.review ||
     undefined;
 
+  const upstreamPromptUnchanged =
+    Boolean(upstream) &&
+    upstream?.prompt?.origin === promptOrigin &&
+    (upstream?.prompt?.original ?? null) === promptOriginal;
+
+  const inheritedPromptEvidence =
+    upstreamPromptUnchanged && typeof upstreamExtras.promptEvidence === 'string' && upstreamExtras.promptEvidence.trim()
+      ? upstreamExtras.promptEvidence.trim()
+      : '';
+
+  let defaultPromptEvidence;
+  if (promptOrigin === 'derived') {
+    defaultPromptEvidence = promptRendered
+      ? `原工程无历史提示词记录（prompt.original 为 null），沿用推导模板按变量展开（详见 prompt.rendered），并实看代表片段关键帧（${framesResult.frames.length} 帧）核对切点`
+      : `原工程无历史提示词记录（prompt.original 为 null），实看代表片段关键帧（${framesResult.frames.length} 帧）与切点节拍后推导参数化模板`;
+  } else if (promptOrigin === 'original') {
+    defaultPromptEvidence = promptUpstream
+      ? `本次显式提供独立提示词（origin=original）；上游记录（${promptUpstream.parentId ?? '上游'}）为 origin=${promptUpstream.origin ?? 'derived'}（hasOriginal=${String(Boolean(promptUpstream.hasOriginal))}）；已实看代表片段关键帧（${framesResult.frames.length} 帧）核对切点`
+      : `创作者本次显式提供的独立提示词（origin=original），已实看代表片段关键帧（${framesResult.frames.length} 帧）核对切点`;
+  } else {
+    defaultPromptEvidence = `保留自原工程真实历史提示词（origin=recorded），已实看代表片段关键帧（${framesResult.frames.length} 帧）核对对应切点`;
+  }
+
   const promptEvidence =
     (typeof flags['prompt-evidence'] === 'string' ? flags['prompt-evidence'].trim() : '') ||
     (typeof meta.promptEvidence === 'string' ? meta.promptEvidence.trim() : '') ||
-    (promptOrigin === 'derived'
-      ? `实看代表片段关键帧（${framesResult.frames.length} 帧）与切点节拍后推导参数化模板`
-      : '保留自原工程历史提示词并核对对应切点');
+    (inheritedPromptEvidence
+      ? inheritedPromptEvidence.includes('关键帧')
+        ? inheritedPromptEvidence
+        : `${inheritedPromptEvidence}；已抽帧核验代表片段（${framesResult.frames.length} 帧）`
+      : defaultPromptEvidence);
 
   const sourceRef =
     (typeof flags['source-ref'] === 'string' ? flags['source-ref'].trim() : '') ||
@@ -649,6 +711,15 @@ async function cmdCollect(flags) {
   for (const key of CORE_MOTION_KEYS) delete mergedExtras[key];
   delete mergedExtras.derive;
 
+  const promptObj = {
+    original: promptOriginal,
+    template: promptTemplate,
+    origin: promptOrigin,
+    ...(promptRendered ? { rendered: promptRendered } : {}),
+    ...(promptCurrentRunSource ? { currentRunSource: promptCurrentRunSource } : {}),
+    ...(promptUpstream ? { upstream: promptUpstream } : {}),
+  };
+
   const motionRecord = {
     schemaVersion: SCHEMA_VERSION,
     id: recordId,
@@ -658,11 +729,7 @@ async function cmdCollect(flags) {
     video: clipFileName,
     start: 0,
     end: clipDuration,
-    prompt: {
-      original: promptOriginal,
-      template: promptTemplate,
-      origin: promptOrigin,
-    },
+    prompt: promptObj,
     variables,
     beats: adjustedBeats.length > 0 ? adjustedBeats : [{ at: 0, action: `${title} 片段起播` }],
     assets,
@@ -682,6 +749,7 @@ async function cmdCollect(flags) {
       width: clipResult.probe.width,
       height: clipResult.probe.height,
       fps: clipResult.probe.fps,
+      frameCount: clipResult.probe.frameCount,
       audioStreams: clipResult.probe.audioStreams,
       promptReproduced: false,
       note: '仅代表片段截取与抽帧核验通过，不代表已用新素材独立复现提示词',
