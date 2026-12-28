@@ -1,0 +1,7 @@
+interface:
+  display_name: "Impl Motion 剪辑落地"
+  short_description: "在任意工程用灵感库案例或 motion.json 生成可播放成片与可复用记录"
+  default_prompt: "请用 $impl-motion 查找合适的剪辑灵感，用我提供的真实素材在独立目录生成可播放成片、时间线与匹配的 motion.json。"
+
+policy:
+  allow_implicit_invocation: true
