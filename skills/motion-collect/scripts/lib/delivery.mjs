@@ -170,7 +170,11 @@ export async function verifyLivePreview({
   }
 
   const casesRes = await httpGetLoopback({ ...target, path: '/__local_library/cases.json' });
-  if (casesRes.statusCode === 404) {
+  const isSpaFallbackHtml =
+    casesRes.statusCode === 200 &&
+    !casesRes.contentType.includes('application/json') &&
+    casesRes.text.toLowerCase().includes('<html');
+  if (casesRes.statusCode === 404 || isSpaFallbackHtml) {
     return {
       ok: false,
       status: 'pending-preview-refresh',
@@ -178,7 +182,7 @@ export async function verifyLivePreview({
       deepLink,
       serviceSha: metaRes.json.sha,
       releaseId: metaRes.json.releaseId,
-      reason: `${target.origin} 当前运行版本（sha=${String(metaRes.json.sha).slice(0, 7)}）尚未启用 /__local_library 接口，需由专管本地预览会话刷新（npm run preview:update）后再复验并清理源包`,
+      reason: `${target.origin} 当前运行版本（sha=${String(metaRes.json.sha).slice(0, 7)}）尚未启用 /__local_library JSON 接口，需由专管本地预览会话同步并重启刷新 4181 后再复验并清理源包`,
     };
   }
   if (!casesRes.reachable || casesRes.statusCode !== 200 || !Array.isArray(casesRes.json?.cases)) {

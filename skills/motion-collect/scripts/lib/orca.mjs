@@ -132,9 +132,9 @@ export function buildHandoffMessage({ packageDir, motionRecord, libraryPath = nu
 }
 
 /** 写出本地可导入包清单（无 Orca 或仅本地留存时使用）。 */
-export function writeLocalImportBundle({ packageDir, motionRecord, libraryPath = null, reason }) {
+export function writeLocalImportBundle({ packageDir, motionRecord, libraryPath = null, reason, handoffDir: explicitHandoffDir = null }) {
   const absPkg = resolve(packageDir);
-  const handoffDir = join(absPkg, '.handoff');
+  const handoffDir = explicitHandoffDir ? resolve(explicitHandoffDir) : join(absPkg, '.handoff');
   mkdirSync(handoffDir, { recursive: true });
   const bundlePath = join(handoffDir, 'import-bundle.json');
   const bundle = {
@@ -219,6 +219,7 @@ export async function runOrcaHandoff({
       motionRecord,
       libraryPath,
       reason,
+      handoffDir,
     });
     return {
       ok: mode !== 'send' ? true : false,
@@ -345,12 +346,28 @@ export async function runOrcaHandoff({
       receipt,
     };
   } catch (err) {
-    const reason = `Orca handoff 发送失败：${err instanceof Error ? err.message : String(err)}`;
+    const errText = err instanceof Error ? err.message : String(err);
+    // 若当前进程本身是由目标 bot 启动的受管 worker，Orca 禁止反向 handoff 给自身协调者，需通过常规 worker_done/ask 回报
+    if (/chat that started you/i.test(errText)) {
+      return {
+        ok: true,
+        status: 'deferred-to-coordinator-channel',
+        collectionStatus: 'ingested-report-via-coordinator',
+        sent: false,
+        targetBot: `bot:${targetBotInfo.name}`,
+        botFound: true,
+        orcaAvailable: true,
+        reason: '当前会话由目标协调者派发，按 Orca 规则改由常规 ask / worker_done 通道同步结果，避免重复派发与循环',
+        messagePath,
+      };
+    }
+    const reason = `Orca handoff 发送失败：${errText}`;
     const bundlePath = writeLocalImportBundle({
       packageDir: absPkg,
       motionRecord,
       libraryPath,
       reason,
+      handoffDir,
     });
     return {
       ok: false,
