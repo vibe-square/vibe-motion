@@ -1,0 +1,7 @@
+interface:
+  display_name: "Motion Collect 收录灵感"
+  short_description: "从剪辑工程提取代表片段、真实提示词与 motion.json 收录包"
+  default_prompt: "请使用 $motion-collect 把当前工程里刚剪好的这段成片收录到剪辑灵感库。"
+
+policy:
+  allow_implicit_invocation: true
