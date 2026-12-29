@@ -1,0 +1,7 @@
+interface:
+  display_name: "Motion Search 选剪法"
+  short_description: "针对拿不准怎么剪的片段检索灵感库，提供 A/B/C 三种不同剪法供人选择"
+  default_prompt: "请用 $motion-search 帮我看看当前项目这一段怎么剪，给我 A/B/C 三种不同剪法让我选。"
+
+policy:
+  allow_implicit_invocation: true

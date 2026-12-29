@@ -50,10 +50,11 @@
 
 外部视频只记原链接、作者、片段起止时间和自己的观察，不下载或搬运。自有作品可用作品编号和时间段引用。能否展示预览取决于授权范围，和是否复现分开记录。
 
-## 在其他剪辑工程使用 Skills（双向闭环）
+## 在其他剪辑工程使用 Skills（选法、落地与收录）
 
-仓库内置一对共用 `motion.json`（`schemaVersion: 1`）的零依赖本地 Skill，可在任意外部工程目录直接调用，自动通过本机配置或 Orca 项目登记定位本库（不依赖当前目录位于本仓库或前端门户在线）：
+仓库内置三个零依赖本地 Skill，可在任意外部工程目录直接调用，自动通过本机配置或 Orca 项目登记定位本库（不依赖当前目录位于本仓库或前端门户在线）：
 
+- **[motion-search](skills/motion-search/SKILL.md)**（拿不准怎么剪时选剪法）：识别当前工程目标片段的上下文、时长、画幅与可用素材，检索内置案例与本机授权收录（同一来源去重），由当前助手筛选适配出 A/B/C 三种真正不同、可比较的剪法并停在人类选择；选前严格只读，选定后保留范围、素材、案例、切点与变量交接给 `impl-motion`（不改变已明确剪法时 `impl-motion` 的原行为）。
 - **[impl-motion](skills/impl-motion/SKILL.md)**（复用案例 / `motion.json` 生成成片）：支持自然语言按剪辑问题检索、指定 `caseId`、详情链接或本地 `motion.json`（含 `caseId: null` 的新剪法）；使用授权真实素材在独立输出目录生成可播放 `output.mp4`、`poster.jpg`、`keyframes/`、可编辑 `timeline.json` / `render-params.json` / `rerender.mjs` 与匹配的 `motion.json`。缺关键素材时直接说明并中止，绝不拿库内原 demo 冒充新作。
 - **[motion-collect](skills/motion-collect/SKILL.md)**（沉淀成片与自动入库）：优先直接复用工程中已有的 `.motion-collect/<id>` 包（跳过重剪、重建提示词与抽帧），也可从成片或 `impl-motion` 产物新建收录包；默认一次执行自动完成严格校验、持久保存到本机独立灵感库（`~/.local/share/vibe-motion/local-library`，不进入 Git 或公开 `dist/`）、经本机 Orca 同步通知 `bot:Motion`、实测 `127.0.0.1:4181` 可查可播可读提示词后再可恢复移出源包，同时保留 `--local-only`、`--dry-run`、`--keep-source` 与离线重试途径（不自动循环触发生成）。
 
