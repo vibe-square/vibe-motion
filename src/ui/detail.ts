@@ -50,6 +50,16 @@ function sourceCard(record: CaseRecord): string {
           <p class="source-hint">只跳转到原作者的准确时间点，不在站内搬运、下载或自动播放外部音视频。</p>
         </dd>
       </div>`;
+  } else if (record.status === '参考') {
+    sourceBlock = `
+      <div class="source-row">
+        <dt>原片</dt>
+        <dd><span class="text-badge">外部参考 · 无公开直链</span></dd>
+      </div>
+      <div class="source-row">
+        <dt>出处说明</dt>
+        <dd>${renderInline(source.note || '外部应用内参考，无公开网页直链。')}</dd>
+      </div>`;
   } else {
     sourceBlock = `
       <div class="source-row">
@@ -84,7 +94,7 @@ function sourceCard(record: CaseRecord): string {
       <div class="source-status">
         <span class="micro-label">状态</span>
         ${statusChip(record.status)}
-        <span class="source-status-note">${record.source.kind === 'external' ? '外部参考，提示词见下方实测记录' : '文字示意，尚未实测'}</span>
+        <span class="source-status-note">${record.source.kind === 'external' || record.status === '参考' ? '外部参考，提示词见下方实测记录' : '文字示意，尚未实测'}</span>
       </div>
       <dl class="source-list">
         ${sourceBlock}

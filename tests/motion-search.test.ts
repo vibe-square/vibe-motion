@@ -648,3 +648,51 @@ test('motion-search：自然语言询问口播气口精剪与空镜压切，命�
     rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('motion-search：koda-01 三条新增案例（数据连续变形、计数标签放大转场、一根线串起工作流）均能按自然语言精准命中并保持跨家族三选一与如实标注边界', async () => {
+  const catalog = await loadCatalog({
+    libraryPath: REPO_ROOT,
+    includeLocalStore: false,
+    noOrca: true,
+  });
+  assert.equal(catalog.builtinCount, 29);
+
+  const scenarios = [
+    {
+      expectedId: 'chart-collapse-reveal',
+      query: '多张 AI 教学图表连续讲，怎么让散点连线退去收成三点再原地长出新图，不要像翻 PPT 淡化割裂？',
+      assets: 'script-only',
+    },
+    {
+      expectedId: 'counter-mask-reveal',
+      query: '开头想先报一个滚动数字标签，再把这个计数胶囊直接放大当遮罩露出对应结果清单，怎么避免硬切生硬？',
+      assets: 'single-video',
+    },
+    {
+      expectedId: 'thread-workflow-guide',
+      query: '演示收集、查询、人工三选一再应用到剪辑时间线的多步骤工作流，界面切面太碎怎么用一根强调色线条连贯串起来？',
+      assets: 'screen-recording',
+    },
+  ];
+
+  for (const s of scenarios) {
+    const res = searchEditingOptions(catalog, {
+      query: s.query,
+      assets: s.assets,
+      aspect: '9:16',
+    });
+    const top6 = res.candidates.slice(0, 6);
+    const hit = top6.find((c: { id: string }) => c.id === s.expectedId);
+    assert.ok(
+      hit,
+      `expected ${s.expectedId} in top 6 for query "${s.query}", got ${top6.map((c: { id: string }) => c.id).join(', ')}`,
+    );
+    assert.equal(hit.directRenderable, false, `${s.expectedId} must honestly report host-tool-required`);
+    assert.equal(hit.assetFit, 'host-tool-required');
+    const families = new Set(top6.map((c: { family: string }) => c.family));
+    assert.ok(
+      families.size >= 3,
+      `expected >=3 distinct families for ${s.expectedId}, got ${[...families].join(', ')}`,
+    );
+  }
+});

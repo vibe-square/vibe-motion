@@ -278,6 +278,36 @@ export const BUILTIN_CASE_META = {
     executionNote: '属于双轨滑窗数据动效，需使用 Remotion/Canvas/AE 等宿主图形工具生成。',
     tags: ['滑窗', '波动', '趋势', '平滑', '卷积', '异常', '曲线'],
   },
+  'chart-collapse-reveal': {
+    family: 'data-diagram',
+    familyLabel: '过程与数据可视化动效',
+    implMotionEngine: null,
+    executionCapability: 'host-tool-or-manual',
+    requiredRoles: ['chartData'],
+    assetProfile: 'data-graphics',
+    executionNote: '属于跨图表连续变形动效，需使用 Remotion/Canvas/AE 等宿主图形工具生成，不可直接用 impl-motion 渲染。',
+    tags: ['数据变形', '图表', '散点', '三组', '坍缩', '质心', '圆点', '原地生长', '连线', '翻页', '割裂', '教学图解', '颜色连续', '连续变形', '多张图表'],
+  },
+  'counter-mask-reveal': {
+    family: 'focus-framing',
+    familyLabel: '局部聚焦与景别引导',
+    implMotionEngine: null,
+    executionCapability: 'host-tool-or-manual',
+    requiredRoles: ['counterData', 'resultCards'],
+    assetProfile: 'data-graphics',
+    executionNote: '需要行内数字滚动胶囊与放大遮罩转场合成，需使用 Remotion/Canvas/AE 或支持遮罩关键帧的剪辑软件制作，不可单步直接渲染。',
+    tags: ['计数', '数字', '滚数', '胶囊', '标签', '放大转场', '遮罩', '遮罩转场', '开场钩子', '结果清单', '证据卡', '一一对应', '硬切生硬', '数据开场'],
+  },
+  'thread-workflow-guide': {
+    family: 'structure-narrative',
+    familyLabel: '叙事结构重排',
+    implMotionEngine: null,
+    executionCapability: 'host-tool-or-manual',
+    requiredRoles: ['workflowStates'],
+    assetProfile: 'ui-interaction',
+    executionNote: '需要强调色线条跨多界面状态连续变形（下划线→光标→人工选定连线→时间线）与场景绘制，需使用 Remotion/Canvas/AE 等宿主工具制作，不可单步直接渲染。',
+    tags: ['一根线', '主线', '工作流', '多步骤', '串联', '下划线', '光标', '三选一', '人工选定', '时间线', '界面演示', '切面太碎', '工具流程', '连贯', '灵感库', '收集', '查询'],
+  },
 };
 
 export function isValidLibraryRoot(dirPath) {

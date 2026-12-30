@@ -179,7 +179,7 @@ function renderTitleFor(index: number, animate = false) {
   } else {
     titleSourceLink.hidden = true;
     titleSourceText.hidden = false;
-    titleSourceText.textContent = '文字示意 · 无原片';
+    titleSourceText.textContent = record.status === '参考' ? '外部参考 · 无公开直链' : '文字示意 · 无原片';
   }
   ruleTick.style.left = state.results.length > 1 ? `${(index / (state.results.length - 1)) * 100}%` : '50%';
   if (animate && !state.reducedMotion) {
@@ -350,9 +350,13 @@ function renderGrid() {
       const source =
         record.source.kind === 'external'
           ? `原片 ${escapeHtml(record.source.timeRange ?? '')}${record.source.author ? ` · ${escapeHtml(record.source.author)}` : ''}`
-          : demo
-            ? `原创 Demo · ${escapeHtml(demo.promptOrigin)}`
-            : '文字示意 · 无原片';
+          : record.status === '参考'
+            ? demo
+              ? `外部参考 · 原创 Demo`
+              : '外部参考 · 无公开直链'
+            : demo
+              ? `原创 Demo · ${escapeHtml(demo.promptOrigin)}`
+              : '文字示意 · 无原片';
       return `
         <article class="grid-card${demo ? ' has-demo' : ''}" data-case-id="${escapeHtml(record.id)}" tabindex="0" role="button" aria-label="打开案例：${escapeHtml(record.title)}">
           <span class="grid-poster${demo ? ' grid-poster-demo' : ''}">${media}</span>
