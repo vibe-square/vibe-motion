@@ -317,17 +317,18 @@ test('行内格式安全转义并高亮代码与变量', () => {
   assert.ok(html.includes('{{短语一}}'));
 });
 
-test('koda-01 三条新增案例解析、出处与去重检索全部正确且保留既有 26 条', () => {
+test('batch-05 三条新增案例解析、出处、变量与去重检索全部正确且保留既有 26 条', () => {
   assert.equal(cases.length, 29);
-  const kodaIds = ['chart-collapse-reveal', 'counter-mask-reveal', 'thread-workflow-guide'] as const;
-  for (const id of kodaIds) {
+  const batch05Ids = ['chart-collapse-reveal', 'counter-mask-reveal', 'thread-workflow-guide'] as const;
+  for (const id of batch05Ids) {
     assert.equal(cases.filter((c) => c.id === id).length, 1, `${id} should appear exactly once`);
     const c = byId(id);
     assert.equal(c.status, '参考');
     assert.match(c.promptIntro, /根据观察推导/);
     assert.match(c.promptIntro, /原文不可得/);
+    assert.match(c.source.note, /音频未核实/);
     assert.match(c.testRecord, /promptReproduced=false/);
-    assert.ok(c.variables.length >= 4, `${id} should have >=4 replaceable variables`);
+    assert.ok(c.variables.length >= 6, `${id} should have >=6 replaceable variables`);
   }
 
   const chart = byId('chart-collapse-reveal');
@@ -335,8 +336,8 @@ test('koda-01 三条新增案例解析、出处与去重检索全部正确且保
   assert.match(chart.source.note, /Cursor · X/);
   assert.match(chart.source.note, /00:06\.31/);
   assert.match(chart.source.note, /00:08\.46/);
-  assert.ok(ids({ query: '三颗质心点', scope: 'effect' }).includes('chart-collapse-reveal'));
-  assert.ok(ids({ query: '翻 PPT', scope: 'problem' }).includes('chart-collapse-reveal'));
+  assert.ok(ids({ query: '种子点', scope: 'effect' }).includes('chart-collapse-reveal'));
+  assert.ok(ids({ query: '一换图就割裂', scope: 'problem' }).includes('chart-collapse-reveal'));
 
   const counter = byId('counter-mask-reveal');
   assert.equal(counter.shortTitle, '计数标签放大转场');
@@ -354,5 +355,6 @@ test('koda-01 三条新增案例解析、出处与去重检索全部正确且保
   assert.match(thread.source.note, /00:11\.67/);
   assert.match(thread.source.note, /00:15\.47/);
   assert.ok(ids({ query: '三选一', scope: 'effect' }).includes('thread-workflow-guide'));
-  assert.ok(ids({ query: '输入光标', scope: 'technique' }).includes('thread-workflow-guide'));
+  assert.ok(ids({ query: '输入框光标', scope: 'technique' }).includes('thread-workflow-guide'));
+  assert.ok(!thread.promptTemplate.includes('三张剪法'), 'should not use unnatural classifier 三张剪法');
 });

@@ -60,9 +60,9 @@ const ACCENT_DEEP = '#C96A00';
 
 const T_EXPAND = 2.05;
 const EXPAND_DUR = 0.72;
-const T_HEAD = 2.5;
-const T_CARDS = 2.86;
-const T_FOOT = 4.1;
+const T_HEAD = 2.15;
+const T_CARDS = 2.28;
+const T_FOOT = 3.6;
 
 function splitItems(raw, count, fallbackPrefix) {
   const parts = String(raw ?? '')
@@ -253,7 +253,7 @@ function sceneA(ctx, m, t) {
   if (hintA > 0) {
     ctx.save();
     ctx.globalAlpha = outA * hintA * 0.85;
-    text(ctx, '先记住这个数字，下一页逐个数给你看', 360, 760, {
+    text(ctx, '先记住这个数字，下一页逐个数给你看', 360, 778, {
       size: 24,
       weight: 600,
       color: '#9C93BC',
@@ -264,7 +264,7 @@ function sceneA(ctx, m, t) {
   }
   ctx.restore();
 
-  return { pillX, pillY, pillW, pillH, rowY, cx: pillX + pillW / 2, cy: rowY };
+  return { pillX, pillY, pillW, pillH, rowY, cx: pillX + pillW / 2, cy: rowY, scale: s };
 }
 
 function drawCard(ctx, x, y, w, h, index, label, appear, t, accentPulse) {
@@ -350,15 +350,16 @@ function sceneB(ctx, m, t) {
   ctx.fillRect(0, 0, 720, 720);
   ctx.restore();
 
-  drawKicker(ctx, m.tag, '02 对应', INK, MUTED, ACCENT_DEEP, ramp(t, T_EXPAND + 0.35, 0.35, ease.outCubic));
+  drawKicker(ctx, m.tag, '02 对应', INK, MUTED, ACCENT_DEEP, ramp(t, T_EXPAND + 0.15, 0.35, ease.outCubic));
 
   // 标题
+  const titleLines = wrapLines(ctx, m.title, 608, 46, 800, FONT_SANS).slice(0, 2);
+  const titleLastY = 196 + (titleLines.length - 1) * 56;
   const headP = ramp(t, T_HEAD, 0.42, ease.outCubic);
   if (headP > 0) {
     ctx.save();
     ctx.globalAlpha = headP;
-    const lines = wrapLines(ctx, m.title, 608, 46, 800, FONT_SANS).slice(0, 2);
-    lines.forEach((ln, i) => {
+    titleLines.forEach((ln, i) => {
       text(ctx, ln, 56, 196 + i * 56 + (1 - headP) * 20, {
         size: 46,
         weight: 800,
@@ -368,16 +369,17 @@ function sceneB(ctx, m, t) {
     });
     // 标题下的琥珀短线，随停顿缓慢呼吸
     const ulW = 96 + Math.sin(t * 2.2) * 10;
-    fillRoundRect(ctx, 56, 196 + (lines.length - 1) * 56 + 26, ulW, 7, 4, ACCENT);
+    fillRoundRect(ctx, 56, titleLastY + 26, ulW, 7, 4, ACCENT);
     ctx.restore();
   }
 
   // 副信息：共 N 项
+  const subY = titleLastY + 72;
   const subP = ramp(t, T_HEAD + 0.3, 0.4, ease.outCubic);
   if (subP > 0) {
     ctx.save();
     ctx.globalAlpha = subP;
-    text(ctx, `共 ${m.count} 项 · 每一项都有编号`, 56, 196 + 56 + 74, {
+    text(ctx, `共 ${m.count} 项 · 每一项都有编号`, 56, subY, {
       size: 24,
       weight: 700,
       color: MUTED,
@@ -393,8 +395,8 @@ function sceneB(ctx, m, t) {
   const gap = 14;
   const gridX = 44;
   const gridW = 632;
-  const areaY = 380;
-  const areaH = 620;
+  const areaY = subY + 48;
+  const areaH = 1018 - areaY;
   const cardW = (gridW - (cols - 1) * gap) / cols;
   const cardH = Math.min(212, (areaH - (rows - 1) * gap) / rows);
   const totalH = rows * cardH + (rows - 1) * gap;
@@ -488,7 +490,7 @@ export function draw(ctx, t, width, height, params) {
       ctx.translate(cx, cy);
       ctx.scale(sc, sc);
       text(ctx, String(model.count), 0, 0, {
-        size: 94,
+        size: 94 * (pill.scale ?? 1),
         weight: 900,
         family: FONT_MONO,
         color: '#22131F',

@@ -27,19 +27,19 @@ import {
  * 一根线串起工作流（thread-workflow-guide）
  * 9:16 · 720×1280 · 30fps · 8.8s · 无音轨
  *
- * 全片只有一根钴蓝色强调线，依次变身贯穿四个阶段：
- *   0.00–1.45s  收集：句子里的“收进”下方画出下划线，三张剪法卡片滑入灵感库
- *   1.45–2.70s  查询：下划线立起变成输入框里的光标，逐字打出查询词
- *   2.90–4.05s  三选一：光标飞到选定卡片并绕成选中框，三个候选卡片并排可见
- *   4.05–4.60s  人用指针点选其中一张（不是系统自动决定），卡片抬起、其余变淡
- *   5.35–6.35s  应用：强调线从选中卡片向下连到剪辑时间线，片段块写入轨道
- *   6.40–8.80s  播放头扫过片段，预览窗循环播放与选项呼应的小动画，停稳收尾
+ * 全片只有一根钴蓝色强调线，依次变身贯穿四个阶段（先由人选定，再由线锁定并应用）：
+ *   0.00–1.45s  收集：句子里的“收进”下方画出下划线，三种剪法依次收进灵感库
+ *   1.45–2.85s  查询：下划线立起变成输入框里的光标，逐字打出查询词
+ *   2.90–4.15s  三选一：三张候选卡片均等并排出现；人用指针移入并点击选定其中一张（非系统自动决定）
+ *   4.20–5.15s  响应人选：强调线在人点击选定之后飞向所选卡片并绕成选中框，卡片抬起、其余变淡
+ *   5.25–6.35s  应用：强调线从选中卡片向下连到剪辑时间线，片段块写入轨道
+ *   6.35–8.80s  播放头扫过片段，预览窗循环播放与所选方案呼应的小动画，停稳收尾
  */
 export const DURATION = 8.8;
 
 const DEFAULT_PARAMS = {
   场景标签: '单线贯穿 · 灵感库工作流',
-  开场句: '把三张剪法，收进灵感库',
+  开场句: '把三种剪法，收进灵感库',
   高亮动词: '收进',
   查询词: '怎么让数字更直观',
   三个选项: '数据变形｜计数转场｜单线贯穿',
@@ -56,32 +56,32 @@ const ACCENT = '#2456F0';
 const ACCENT_SOFT = '#E3E9FF';
 const OPTION_COLORS = ['#3A63F2', '#EE7A34', '#0E9E8A'];
 
-// 关键时间
+// 关键时间（严格遵循：三选一均等展示 → 人点选定 → 强调线再飞向选中卡片绕框 → 连入时间线）
 const T_UNDER0 = 0.35;
 const UNDER_DUR = 0.5;
 const T_MORPH0 = 1.45;
 const MORPH_DUR = 0.42;
 const T_TYPE = 1.85;
 const TYPE_DUR = 0.85;
-const T_FLY0 = 2.9;
-const FLY_DUR = 0.4;
-const T_FRAME0 = 3.3;
-const FRAME_DUR = 0.55;
-const T_POINTER0 = 4.05;
-const T_CLICK = 4.6;
-const T_CONN0 = 5.35;
+const T_POINTER0 = 3.55;
+const T_CLICK = 4.15;
+const T_FLY0 = 4.22;
+const FLY_DUR = 0.38;
+const T_FRAME0 = 4.6;
+const FRAME_DUR = 0.52;
+const T_CONN0 = 5.25;
 const CONN_DUR = 0.55;
-const T_CLIP0 = 5.85;
+const T_CLIP0 = 5.8;
 const CLIP_DUR = 0.5;
-const T_PLAY0 = 6.4;
-const PLAY_DUR = 1.8;
+const T_PLAY0 = 6.35;
+const PLAY_DUR = 1.85;
 
 // 版式
 const ZONE_A = { x: 44, y: 166, w: 632, h: 286 };
 const SEARCH = { x: 44, y: 470, w: 632, h: 86 };
 const CARD_W = 196;
-const CARD_H = 296;
-const CARD_Y = 610;
+const CARD_H = 286;
+const CARD_Y = 622;
 const CARD_GAP = 22;
 const TIME_PANEL = { x: 44, y: 1000, w: 632, h: 240 };
 const PREVIEW = { x: 64, y: 1058, w: 200, h: 156 };
@@ -140,7 +140,7 @@ function cardX(i) {
 function activeStage(t) {
   if (t < 1.7) return 0;
   if (t < 2.95) return 1;
-  if (t < 5.35) return 2;
+  if (t < T_CONN0) return 2;
   return 3;
 }
 
@@ -410,13 +410,14 @@ function drawZoneA(ctx, m, t) {
     ctx.globalAlpha = a * clamp(rp, 0, 1);
     fillRoundRect(ctx, rowX, rowY, 592, 46, 13, '#F6F3EC');
     strokeRoundRect(ctx, rowX, rowY, 592, 46, 13, hexAlpha(INK, 0.08), 1.5);
-    // 左侧小图标
-    fillRoundRect(ctx, rowX + 12, rowY + 9, 28, 28, 8, OPTION_COLORS[i]);
-    if (i === 0) {
+    // 左侧小图标（按 m.kinds[i] 语义匹配，不按固定下标写死）
+    const kind = m.kinds[i];
+    fillRoundRect(ctx, rowX + 12, rowY + 9, 28, 28, 8, OPTION_COLORS[kind]);
+    if (kind === 0) {
       fillCircle(ctx, rowX + 21, rowY + 26, 3, '#fff');
       fillCircle(ctx, rowX + 31, rowY + 19, 3, '#fff');
       fillCircle(ctx, rowX + 32, rowY + 30, 3, '#fff');
-    } else if (i === 1) {
+    } else if (kind === 1) {
       fillRoundRect(ctx, rowX + 18, rowY + 17, 16, 12, 4, '#fff');
     } else {
       line(ctx, rowX + 18, rowY + 31, rowX + 34, rowY + 15, '#fff', 3);
@@ -477,7 +478,7 @@ function drawSearchBox(ctx, m, t) {
       weight: 700,
       color: INK,
       baseline: 'middle',
-      maxWidth: 530,
+      maxWidth: 400,
     });
   } else {
     text(ctx, '搜一搜：想解决的问题', 116, 515, {
@@ -511,13 +512,13 @@ function drawZoneCLabel(ctx, m, t) {
   if (a <= 0) return;
   ctx.save();
   ctx.globalAlpha = a;
-  fillRoundRect(ctx, 44, 577, 6, 26, 3, ACCENT);
-  text(ctx, '三选一 · 由你来选', 60, 598, {
+  fillRoundRect(ctx, 44, 566, 6, 24, 3, ACCENT);
+  text(ctx, '三选一 · 由你来选', 60, 586, {
     size: 24,
     weight: 800,
     color: INK,
   });
-  text(ctx, '3 个候选', 676, 598, {
+  text(ctx, '3 个候选', 676, 586, {
     size: 19,
     weight: 700,
     family: FONT_MONO,
@@ -529,7 +530,7 @@ function drawZoneCLabel(ctx, m, t) {
 
 function chosenTransform(t) {
   const lift = ramp(t, T_CLICK, 0.32, ease.outBack);
-  return { lift, dy: -12 * lift, scale: 1 + 0.03 * lift };
+  return { lift, dy: -8 * lift, scale: 1 + 0.022 * lift };
 }
 
 function withCardTransform(ctx, i, t, chosen, fn) {
@@ -555,10 +556,11 @@ function drawOptionCard(ctx, m, i, t) {
   const cx = x0 + CARD_W / 2;
   const cy = CARD_Y + CARD_H / 2;
 
+  const tr = chosen ? chosenTransform(t) : { dy: 0, scale: 1 };
   ctx.save();
   ctx.globalAlpha = clamp(appear, 0, 1) * (chosen ? 1 : 1 - 0.52 * dim);
-  const sc = 0.9 + 0.1 * appear;
-  ctx.translate(cx, cy + (1 - appear) * 22);
+  const sc = (0.9 + 0.1 * appear) * tr.scale;
+  ctx.translate(cx, cy + (1 - appear) * 22 + tr.dy);
   ctx.scale(sc, sc);
   ctx.translate(-cx, -cy);
 
@@ -577,10 +579,10 @@ function drawOptionCard(ctx, m, i, t) {
   strokeRoundRect(ctx, x, y, w, h, 24, selected ? ACCENT : hexAlpha(INK, 0.12), selected ? 4 : 2);
 
   // 预览窗
-  drawMini(ctx, m.kinds[i], x + 12, y + 12, w - 24, 132, t + i * 0.35);
+  drawMini(ctx, m.kinds[i], x + 12, y + 12, w - 24, 126, t + i * 0.35);
 
   // 标题
-  text(ctx, m.options[i], x + 16, y + 190, {
+  text(ctx, m.options[i], x + 16, y + 182, {
     size: 27,
     weight: 800,
     color: INK,
@@ -590,8 +592,8 @@ function drawOptionCard(ctx, m, i, t) {
   // 方案标签
   const tag = `方案 ${'ABC'[i]}`;
   const tw = measure(ctx, tag, 19, 800, FONT_MONO) + 26;
-  fillRoundRect(ctx, x + 16, y + 210, tw, 34, 17, selected ? ACCENT : ACCENT_SOFT);
-  text(ctx, tag, x + 16 + tw / 2, y + 228, {
+  fillRoundRect(ctx, x + 16, y + 202, tw, 34, 17, selected ? ACCENT : ACCENT_SOFT);
+  text(ctx, tag, x + 16 + tw / 2, y + 220, {
     size: 19,
     weight: 800,
     family: FONT_MONO,
@@ -601,7 +603,7 @@ function drawOptionCard(ctx, m, i, t) {
   });
 
   // 状态
-  text(ctx, selected ? '已选 ✓' : '候选', x + w - 16, y + 228, {
+  text(ctx, selected ? '已选 ✓' : '候选', x + w - 16, y + 220, {
     size: 20,
     weight: 800,
     color: selected ? ACCENT : MUTED,
@@ -610,7 +612,7 @@ function drawOptionCard(ctx, m, i, t) {
   });
 
   // 底部细条
-  fillRoundRect(ctx, x + 16, y + h - 22, w - 32, 6, 3, selected ? ACCENT : hexAlpha(INK, 0.08));
+  fillRoundRect(ctx, x + 16, y + h - 20, w - 32, 6, 3, selected ? ACCENT : hexAlpha(INK, 0.08));
 
   ctx.restore();
 }
@@ -622,14 +624,14 @@ function drawPointer(ctx, m, t) {
   const tr = chosenTransform(t);
   const targetX = x0 + CARD_W / 2 + 16;
   const targetY = CARD_Y + 168 + tr.dy;
-  const startX = targetX + 70;
-  const startY = targetY + 70;
-  const mv = ramp(t, T_POINTER0, 0.5, ease.outCubic);
+  const startX = clamp(targetX + (ci === 2 ? -64 : 68), 80, 660);
+  const startY = targetY + 72;
+  const mv = ramp(t, T_POINTER0, T_CLICK - T_POINTER0 - 0.08, ease.outCubic);
   const px = lerp(startX, targetX, mv);
   const py = lerp(startY, targetY, mv);
   const press = bell(t, T_CLICK, 0.16);
   const clickT = t - T_CLICK;
-  const pointerA = 1 - ramp(t, 5.6, 0.3, ease.outCubic);
+  const pointerA = 1 - ramp(t, T_CONN0 + 0.15, 0.3, ease.outCubic);
   if (pointerA <= 0.01) return;
 
   // 点击波纹
@@ -662,8 +664,8 @@ function drawPointer(ctx, m, t) {
   ctx.restore();
 
   // “你选定了” 浮签（落在卡片行下方的留白处，居中于所选卡片）
-  const tagP = ramp(t, T_CLICK + 0.08, 0.3, ease.outBack);
-  const tagA = 1 - ramp(t, 5.2, 0.26, ease.outCubic);
+  const tagP = ramp(t, T_CLICK + 0.08, 0.28, ease.outBack);
+  const tagA = 1 - ramp(t, T_CONN0 - 0.08, 0.24, ease.outCubic);
   if (tagP > 0.01 && tagA > 0.01) {
     const label = `你选定了 · 方案 ${'ABC'[ci]}`;
     const tw = measure(ctx, label, 22, 800, FONT_SANS) + 36;
@@ -732,12 +734,12 @@ function drawTimeline(ctx, m, t) {
   }
 
   // 预览窗
-  fillRoundRect(ctx, PREVIEW.x, PREVIEW.y, PREVIEW.w, PREVIEW.h, 16, '#12151C');
-  const pvIn = ramp(t, T_CLIP0 + 0.05, 0.35, ease.outBack);
+  fillRoundRect(ctx, PREVIEW.x, PREVIEW.y, PREVIEW.w, PREVIEW.h, 16, '#1D2330');
+  const pvIn = ramp(t, T_CLIP0 - 0.12, 0.32, ease.outBack);
   if (pvIn > 0.01) {
     ctx.save();
     ctx.globalAlpha = a * clamp(pvIn, 0, 1);
-    drawMini(ctx, kind, PREVIEW.x + 8, PREVIEW.y + 8, PREVIEW.w - 16, PREVIEW.h - 16, t - T_CLIP0);
+    drawMini(ctx, kind, PREVIEW.x + 8, PREVIEW.y + 8, PREVIEW.w - 16, PREVIEW.h - 16, Math.max(0, t - T_CLIP0 + 0.4));
     ctx.restore();
   } else {
     text(ctx, '预览', PREVIEW.x + PREVIEW.w / 2, PREVIEW.y + PREVIEW.h / 2, {
@@ -930,21 +932,22 @@ function drawThread(ctx, m, t, geo) {
     ctx.restore();
   }
 
-  // E. 从选中卡片连到时间线片段
+  // E. 从选中卡片连到时间线片段（适配 A / B / C 任意卡片位置，避开左侧“剪辑时间线”与右侧“已套用”文字）
   if (t >= T_CONN0) {
     const cp = ramp(t, T_CONN0, CONN_DUR, ease.inOutCubic);
-    const inClipRange = cx > CLIP.x + 8 && cx < CLIP.x + CLIP.w - 8;
-    const pts = inClipRange
-      ? [
-          { x: cx, y: cardBottom },
-          { x: cx, y: CLIP.y },
-        ]
-      : [
-          { x: cx, y: cardBottom },
-          { x: cx, y: 982 },
-          { x: CLIP.x, y: 982 },
-          { x: CLIP.x, y: CLIP.y },
-        ];
+    const clipAnchorX = clamp(cx, 320, 400);
+    const pts =
+      Math.abs(cx - clipAnchorX) < 12
+        ? [
+            { x: cx, y: cardBottom },
+            { x: cx, y: CLIP.y },
+          ]
+        : [
+            { x: cx, y: cardBottom },
+            { x: cx, y: 978 },
+            { x: clipAnchorX, y: 978 },
+            { x: clipAnchorX, y: CLIP.y },
+          ];
     const connFade = 1 - ramp(t, T_PLAY0, 0.4, ease.outCubic) * 0.55;
     ctx.save();
     ctx.globalAlpha = connFade;
@@ -1024,7 +1027,7 @@ export function draw(ctx, t, width, height, params) {
   const per = TYPE_DUR / Math.max(1, len);
   const typedCount = time < T_TYPE ? 0 : Math.min(len, Math.floor((time - T_TYPE) / per) + 1);
   const typed = model.query.slice(0, typedCount);
-  const typedW = typedCount > 0 ? measure(ctx, typed, 30, 700, FONT_SANS) : 0;
+  const typedW = typedCount > 0 ? Math.min(400, measure(ctx, typed, 30, 700, FONT_SANS)) : 0;
   const cursorHome = { x: 116 + typedW + 4, y: 515 };
 
   drawHeader(ctx, model, time);

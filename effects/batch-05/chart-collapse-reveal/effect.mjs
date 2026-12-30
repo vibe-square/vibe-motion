@@ -66,8 +66,8 @@ const T_GROW = 4.75;
 const T_CONCLUSION = 6.0;
 
 const COLS = [170, 360, 550];
-const BASELINE_Y = 880;
-const MAX_BAR_H = 360;
+const BASELINE_Y = 872;
+const MAX_BAR_H = 356;
 const BAR_W = 104;
 
 function splitList(raw, fallback) {
@@ -362,7 +362,6 @@ function drawSeedsAndBars(ctx, m, t) {
 
     // 种子圆点（柱顶“图钉”）
     const dotR = 24 * seed;
-    fillCircle(ctx, grp.cx, grp.cy, dotR, grp.color);
     fillCircle(ctx, grp.cx, grp.cy, dotR, grp.color);
     strokeCircle(ctx, grp.cx, grp.cy, dotR, hexAlpha('#FFFFFF', 0.92), 4.5);
     fillCircle(ctx, grp.cx - dotR * 0.3, grp.cy - dotR * 0.32, dotR * 0.24, 'rgba(255,255,255,0.6)');

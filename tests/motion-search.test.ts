@@ -649,7 +649,7 @@ test('motion-search：自然语言询问口播气口精剪与空镜压切，命�
   }
 });
 
-test('motion-search：koda-01 三条新增案例（数据连续变形、计数标签放大转场、一根线串起工作流）均能按自然语言精准命中并保持跨家族三选一与如实标注边界', async () => {
+test('motion-search：batch-05 三条新增案例（数据连续变形、计数标签放大转场、一根线串起工作流）均能按自然语言精准命中并保持跨家族三选一与如实标注边界', async () => {
   const catalog = await loadCatalog({
     libraryPath: REPO_ROOT,
     includeLocalStore: false,
