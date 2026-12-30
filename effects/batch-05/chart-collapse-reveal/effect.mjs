@@ -44,7 +44,7 @@ export const DURATION = 7.6;
 
 const DEFAULT_PARAMS = {
   主题: '24 道错题，其实只分三类',
-  三组名称: '概念不清｜步骤跳步｜审题偏差',
+  三组名称: '概念不清｜遗漏步骤｜审题偏差',
   三组数量: '12｜8｜4',
   第一张图: '散点图：每个点是一道错题，灰线连着同一类',
   第二张图: '条形图：同一批点原地长成柱子，高度就是数量',
@@ -121,7 +121,7 @@ function buildModel(params) {
     return { name: names[g], count, color: COLORS[g], cx, cy, pts };
   });
 
-  // 同组连线（环形相邻 + 隔点弦）+ 两条跨组桥接，构成“同组关系网”
+  // 仅限同组连线（环形相邻 + 隔点弦），严禁跨组连接，确保每条灰线只连着同一类
   const links = [];
   let order = 0;
   groups.forEach((grp, g) => {
@@ -133,16 +133,6 @@ function buildModel(params) {
       }
     }
   });
-  for (let g = 0; g < 2; g++) {
-    let best = null;
-    for (const pa of groups[g].pts) {
-      for (const pb of groups[g + 1].pts) {
-        const d = (pa.x - pb.x) ** 2 + (pa.y - pb.y) ** 2;
-        if (!best || d < best.d) best = { a: pa, b: pb, d };
-      }
-    }
-    if (best) links.push({ a: best.a, b: best.b, group: -1, order: order++ });
-  }
   // 每条连线出场次序重新归一，用于错峰动画
   links.forEach((lk, idx) => {
     lk.seq = idx / Math.max(1, links.length - 1);

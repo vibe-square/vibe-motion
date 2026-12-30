@@ -338,6 +338,12 @@ test('batch-05 三条新增案例解析、出处、变量与去重检索全部�
   assert.match(chart.source.note, /00:08\.46/);
   assert.ok(ids({ query: '种子点', scope: 'effect' }).includes('chart-collapse-reveal'));
   assert.ok(ids({ query: '一换图就割裂', scope: 'problem' }).includes('chart-collapse-reveal'));
+  const chartGroupsVar = chart.variables.find((v) => v.name === '三组名称');
+  assert.equal(chartGroupsVar?.example, '概念不清｜遗漏步骤｜审题偏差');
+  assert.ok(!chart.technique.includes('桥接'), 'chart-collapse-reveal must not mention cross-group bridge links');
+  const chartEffectSrc = readFileSync(join(root, 'effects', 'batch-05', 'chart-collapse-reveal', 'effect.mjs'), 'utf8');
+  assert.ok(!chartEffectSrc.includes('group: -1'), 'chart-collapse-reveal effect must not add cross-group links');
+  assert.ok(!chartEffectSrc.includes('步骤跳步'), 'chart-collapse-reveal effect must use 遗漏步骤');
 
   const counter = byId('counter-mask-reveal');
   assert.equal(counter.shortTitle, '计数标签放大转场');
