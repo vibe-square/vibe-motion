@@ -128,6 +128,16 @@ export const BUILTIN_CASE_META = {
     executionNote: '需 4–5 段同向移动短镜 + 1 段亮色留白镜头才可完整落地；缺动势素材时不可直接渲染。',
     tags: ['快切', '留白', '呼吸感', '同向', '转场', '情绪释放', '多镜头', '节奏'],
   },
+  'speech-trim-broll-cover': {
+    family: 'rhythm-pacing',
+    familyLabel: '快切与变速节奏',
+    implMotionEngine: 'beat-sequence',
+    executionCapability: 'direct-beat-sequence',
+    requiredRoles: ['main'],
+    assetProfile: 'talking-head-or-screen',
+    executionNote: '有带口播原声的主视频（及 1–2 段匹配空镜/录屏）时，可先按词边界剥离停顿、水词与重来段，再用 beat-sequence 或宿主剪辑工具在跳切缝处压入空镜与重点大字；纯文稿阶段需先拍/录素材。',
+    tags: ['口播', '访谈', '停顿', '水词', '口误', '卡壳', '说错', '重来', '气口', '精剪', '粗剪', '收缩', '时长', '跳切', '生硬', '空镜压切', 'B-roll', '大字', '提速'],
+  },
   'dual-angle-gaze-cut': {
     family: 'focus-framing',
     familyLabel: '局部聚焦与景别引导',

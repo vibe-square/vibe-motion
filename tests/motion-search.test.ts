@@ -605,3 +605,46 @@ test('隔离外部工程端到端验收：选前零副作用，用户选 B 后�
     rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('motion-search：自然语言询问口播气口精剪与空镜压切，命中 speech-trim-broll-cover 并保留三类不同剪法供人类选', async () => {
+  const tmpRoot = mkdtempSync(join(tmpdir(), 'ms-koda-case-'));
+  const emptyLocalStore = join(tmpRoot, 'empty-local-store');
+  mkdirSync(emptyLocalStore, { recursive: true });
+  try {
+    const beforeSnapshot = snapshotDirTree(tmpRoot);
+    const { stdout } = await execFileAsync(
+      'node',
+      [
+        SEARCH_CLI,
+        'search',
+        '--query',
+        '我这段口播停顿和水词太多，还有说错重来，一刀删掉又怕人头跳切太生硬，怎么精剪利落？',
+        '--goal',
+        '让观众觉得节奏紧凑、不露跳切破绽',
+        '--assets',
+        'talking-head',
+        '--aspect',
+        '9:16',
+        '--library',
+        REPO_ROOT,
+        '--local-store',
+        emptyLocalStore,
+        '--no-orca',
+      ],
+      { cwd: tmpRoot, timeout: 15000 },
+    );
+    const res = JSON.parse(stdout);
+    const topIds = (res.candidates as Array<{ id: string; family: string }>).slice(0, 6).map((c) => c.id);
+    assert.ok(
+      topIds.includes('speech-trim-broll-cover'),
+      `expected speech-trim-broll-cover in top candidates, got ${topIds.join(', ')}`,
+    );
+    // 必须包含至少 3 个不同剪法家族，且不自动替人决定或写入任何文件
+    const families = new Set((res.candidates as Array<{ id: string; family: string }>).slice(0, 6).map((c) => c.family));
+    assert.ok(families.size >= 3, `expected >=3 distinct families for A/B/C human choice, got ${[...families].join(', ')}`);
+    assert.equal(res.readOnly, true);
+    assert.deepEqual(snapshotDirTree(tmpRoot), beforeSnapshot);
+  } finally {
+    rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});

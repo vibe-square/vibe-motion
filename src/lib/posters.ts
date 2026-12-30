@@ -43,6 +43,7 @@ const COVER_LABELS: Record<string, string> = {
   'asset-grid-closeup': '矩阵拼屏',
   'diagonal-dual-compare': '斜角双窗',
   'prompt-bar-live-verify': '指令验货',
+  'speech-trim-broll-cover': '气口压切',
 };
 
 export function coverLabel(record: CaseRecord): string {
